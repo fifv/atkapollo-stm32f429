@@ -1,0 +1,11 @@
+{
+    "stm32-for-vscode.openOCDPath": false,
+    "stm32-for-vscode.makePath": false,
+    "cmake.useCMakePresets": "never",
+    "clangd.arguments": [
+        "-header-insertion=never",
+        "--pch-storage=memory",
+        "--query-driver=D:/usr/ST/STM32CubeCLT_1.15.1/GNU-tools-for-STM32/bin/arm-none-eabi-*",
+        "--query-driver=D:/usr/ST/STM32CubeCLT_1.18.0/GNU-tools-for-STM32/bin/arm-none-eabi-*",
+    ]
+}
