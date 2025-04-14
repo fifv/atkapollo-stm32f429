@@ -13,25 +13,6 @@
     },
     "tasks": [
         {
-            "type": "cppbuild",
-            "label": "Build project",
-            "command": "cmake",
-            "args": [
-                "--build",
-                "${command:cmake.buildDirectory}",
-                "-j",
-                "8"
-            ],
-            "options": {
-                "cwd": "${workspaceFolder}"
-            },
-            "problemMatcher": [
-                "$gcc"
-            ],
-            "group": "build",
-            "detail": "compiler: cmake"
-        },
-        {
             "type": "shell",
             "label": "Re-build project",
             "command": "cmake",

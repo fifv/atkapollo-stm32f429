@@ -614,9 +614,9 @@ void LCD_Init(void) {
         // SRAM_Handler.Init.DataAddressMux = FMC_DATA_ADDRESS_MUX_DISABLE;     // 不复用数据线
         // SRAM_Handler.Init.MemoryType = FMC_MEMORY_TYPE_SRAM;                 // SRAM
         // SRAM_Handler.Init.MemoryDataWidth = FMC_NORSRAM_MEM_BUS_WIDTH_16;    // 16位数据宽度
-        // SRAM_Handler.Init.BurstAccessMode = FMC_BURST_ACCESS_MODE_DISABLE;   // 是否使能突发访问,仅对同步突发存储器有效,此处未用到
-        // SRAM_Handler.Init.WaitSignalPolarity = FMC_WAIT_SIGNAL_POLARITY_LOW; // 等待信号的极性,仅在突发模式访问下有用
-        // SRAM_Handler.Init.WaitSignalActive =
+        // SRAM_Handler.Init.BurstAccessMode = FMC_BURST_ACCESS_MODE_DISABLE;   //
+        // 是否使能突发访问,仅对同步突发存储器有效,此处未用到 SRAM_Handler.Init.WaitSignalPolarity = FMC_WAIT_SIGNAL_POLARITY_LOW;
+        // // 等待信号的极性,仅在突发模式访问下有用 SRAM_Handler.Init.WaitSignalActive =
         //     FMC_WAIT_TIMING_BEFORE_WS; // 存储器是在等待周期之前的一个时钟周期还是等待周期期间使能NWAIT
         // SRAM_Handler.Init.WriteOperation = FMC_WRITE_OPERATION_ENABLE;      // 存储器写使能
         // SRAM_Handler.Init.WaitSignal = FMC_WAIT_SIGNAL_DISABLE;             // 等待使能位,此处未用到

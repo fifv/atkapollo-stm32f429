@@ -110,11 +110,11 @@ void delay_init(u8 SYSCLK) {
 #if SYSTEM_SUPPORT_OS                                    // 如果需要支持OS.
     reload = SYSCLK;                                     // 每秒钟的计数次数 单位为K
     reload *= 1000000 / delay_ostickspersec;             // 根据delay_ostickspersec设定溢出时间
-                                             // reload为24位寄存器,最大值:16777216,在180M下,约合0.745s左右
-    fac_ms = 1000 / delay_ostickspersec;       // 代表OS可以延时的最少单位
-    SysTick->CTRL |= SysTick_CTRL_TICKINT_Msk; // 开启SYSTICK中断
-    SysTick->LOAD = reload;                    // 每1/OS_TICKS_PER_SEC秒中断一次
-    SysTick->CTRL |= SysTick_CTRL_ENABLE_Msk;  // 开启SYSTICK
+                                                         // reload为24位寄存器,最大值:16777216,在180M下,约合0.745s左右
+    fac_ms = 1000 / delay_ostickspersec;                 // 代表OS可以延时的最少单位
+    SysTick->CTRL |= SysTick_CTRL_TICKINT_Msk;           // 开启SYSTICK中断
+    SysTick->LOAD = reload;                              // 每1/OS_TICKS_PER_SEC秒中断一次
+    SysTick->CTRL |= SysTick_CTRL_ENABLE_Msk;            // 开启SYSTICK
 #else
 #endif
 }

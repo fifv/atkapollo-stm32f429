@@ -64,7 +64,7 @@ MEMORY
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 192K
 CCMRAM (xrw)      : ORIGIN = 0x10000000, LENGTH = 64K
 FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 1024K
-SDRAM (xrw)      : ORIGIN = 0xC0000000, LENGTH = 256M
+SDRAM (xrw)      : ORIGIN = 0xC0000000, LENGTH = 32M
 }
 
 /* Define output sections */
@@ -160,6 +160,14 @@ SECTIONS
         . = ALIGN(4);
         __sdram_bss_start__ = .;
         *(.sdram_bss)   /* Uninitialized data */
+    } >SDRAM
+
+    .my_lvgl_memory (NOLOAD) : {
+        . = ALIGN(4);
+        PROVIDE(__lvgl_mem_start = .);
+        *(.my_lvgl_memory)
+        . = . + 0x100000; /* 1MB block */
+        PROVIDE(__lvgl_mem_end = .);
     } >SDRAM
 
   _siccmram = LOADADDR(.ccmram);

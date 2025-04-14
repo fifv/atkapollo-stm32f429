@@ -149,7 +149,7 @@ void LTDC_Fill(u16 sx, u16 sy, u16 ex, u16 ey, u32 color) {
         pey = lcdltdc.pheight - sx - 1;
     }
     offline = lcdltdc.pwidth - (pex - psx + 1);
-    addr = ((u32)ltdc_framebuf[lcdltdc.activelayer] + lcdltdc.pixsize * (lcdltdc.pwidth * psy + psx));
+    addr = ((u32)framebuffer + lcdltdc.pixsize * (lcdltdc.pwidth * psy + psx));
     __HAL_RCC_DMA2D_CLK_ENABLE();   // 使能DM2D时钟
     DMA2D->CR &= ~(DMA2D_CR_START); // 先停止DMA2D
     DMA2D->CR = DMA2D_R2M;          // 寄存器到存储器模式

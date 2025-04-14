@@ -1,21 +1,12 @@
-#include "dma2d.h"
+#include "stm32f4xx_hal.h"
+#include <ltdc_driver.h>
+
+/**
+ * 不知道为什么, 这屏幕最高CLK 51.25MHz, 再往上就花屏了
+ * 35MHz附近有花屏, 懒得测极限了
+ */
 
 
-typedef struct {
-    uint32_t pwidth;     // LCD面板的宽度,固定参数,不随显示方向改变,如果为0,说明没有任何RGB屏接入
-    uint32_t pheight;    // LCD面板的高度,固定参数,不随显示方向改变
-    uint16_t hsw;        // 水平同步宽度
-    uint16_t vsw;        // 垂直同步宽度
-    uint16_t hbp;        // 水平后廊
-    uint16_t vbp;        // 垂直后廊
-    uint16_t hfp;        // 水平前廊
-    uint16_t vfp;        // 垂直前廊
-    uint8_t activelayer; // 当前层编号:0/1
-    uint8_t dir;         // 0,竖屏;1,横屏;
-    uint16_t width;      // LCD宽度
-    uint16_t height;     // LCD高度
-    uint32_t pixsize;    // 每个像素所占字节数
-} _ltdc_dev;
 
 // #include "ltdc_.h"
 // #include "lcd.h"
@@ -23,7 +14,8 @@ typedef struct {
 // LTDC_HandleTypeDef LTDC_Handler;   // LTDC句柄
 // DMA2D_HandleTypeDef DMA2D_Handler; // DMA2D句柄
 
-uint16_t ltdc_lcd_framebuf[800 * 1280] __attribute__((section(".sdram_bss"))); // 定义最大屏分辨率时,LCD所需的帧缓存数组大小
+uint16_t ltdc_lcd_framebuf[800 * 1280] __attribute__((section(".sdram_bss")));  // 定义最大屏分辨率时,LCD所需的帧缓存数组大小
+uint16_t ltdc_lcd_framebuf2[800 * 1280] __attribute__((section(".sdram_bss"))); // 定义最大屏分辨率时,LCD所需的帧缓存数组大小
 
 // uint32_t *ltdc_framebuf[2]; // LTDC LCD帧缓存数组指针,必须指向对应大小的内存区域
 _ltdc_dev lcdltdc; // 管理LCD LTDC的重要参数
@@ -98,7 +90,7 @@ uint32_t LTDC_Read_Point(uint16_t x, uint16_t y) {
 // color:要填充的颜色
 // 有时候需要频繁的调用填充函数，所以为了速度，填充函数采用寄存器版本，
 // 不过下面有对应的库函数版本的代码。
-void LTDC_Fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint32_t color) {
+void LTDC_Fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint32_t color, uint16_t *framebuffer) {
     uint32_t psx, psy, pex, pey; // 以LCD面板为基准的坐标系,不随横竖屏变化而变化
     uint32_t timeout = 0;
     uint16_t offline;
@@ -116,13 +108,12 @@ void LTDC_Fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint32_t colo
         pey = lcdltdc.pheight - sx - 1;
     }
     offline = lcdltdc.pwidth - (pex - psx + 1);
-    addr = ((uint32_t)&ltdc_lcd_framebuf + lcdltdc.pixsize * (lcdltdc.pwidth * psy + psx));
-    __HAL_RCC_DMA2D_CLK_ENABLE();          // 使能DM2D时钟
-    DMA2D->CR &= ~(DMA2D_CR_START);        // 先停止DMA2D
-    DMA2D->CR = DMA2D_R2M;                 // 寄存器到存储器模式
-    DMA2D->OPFCCR = hdma2d.Init.ColorMode; // 设置颜色格式
-    DMA2D->OOR = offline;                  // 设置行偏移
-
+    addr = ((uint32_t)framebuffer + lcdltdc.pixsize * (lcdltdc.pwidth * psy + psx));
+    __HAL_RCC_DMA2D_CLK_ENABLE();                           // 使能DM2D时钟
+    DMA2D->CR &= ~(DMA2D_CR_START);                         // 先停止DMA2D
+    DMA2D->CR = DMA2D_R2M;                                  // 寄存器到存储器模式
+    DMA2D->OPFCCR = LTDC_PIXEL_FORMAT_RGB565;               // 设置颜色格式
+    DMA2D->OOR = offline;                                   // 设置行偏移
     DMA2D->OMAR = addr;                                     // 输出存储器地址
     DMA2D->NLR = (pey - psy + 1) | ((pex - psx + 1) << 16); // 设定行数寄存器
     DMA2D->OCOLR = color;                                   // 设定输出颜色寄存器
@@ -161,12 +152,12 @@ void LTDC_Color_Fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint16_
     }
     offline = lcdltdc.pwidth - (pex - psx + 1);
     addr = ((uint32_t)&ltdc_lcd_framebuf + lcdltdc.pixsize * (lcdltdc.pwidth * psy + psx));
-    __HAL_RCC_DMA2D_CLK_ENABLE();           // 使能DM2D时钟
-    DMA2D->CR &= ~(DMA2D_CR_START);         // 先停止DMA2D
-    DMA2D->CR = DMA2D_M2M;                  // 存储器到存储器模式
-    DMA2D->FGPFCCR = hdma2d.Init.ColorMode; // 设置颜色格式
-    DMA2D->FGOR = 0;                        // 前景层行偏移为0
-    DMA2D->OOR = offline;                   // 设置行偏移
+    __HAL_RCC_DMA2D_CLK_ENABLE();              // 使能DM2D时钟
+    DMA2D->CR &= ~(DMA2D_CR_START);            // 先停止DMA2D
+    DMA2D->CR = DMA2D_M2M;                     // 存储器到存储器模式
+    DMA2D->FGPFCCR = LTDC_PIXEL_FORMAT_RGB565; // 设置颜色格式
+    DMA2D->FGOR = 0;                           // 前景层行偏移为0
+    DMA2D->OOR = offline;                      // 设置行偏移
 
     DMA2D->FGMAR = (uint32_t)color;                         // 源地址
     DMA2D->OMAR = addr;                                     // 输出存储器地址
@@ -184,8 +175,8 @@ void LTDC_Color_Fill(uint16_t sx, uint16_t sy, uint16_t ex, uint16_t ey, uint16_
 
 // LCD清屏
 // color:颜色值
-void LTDC_Clear(uint32_t color) {
-    LTDC_Fill(0, 0, lcdltdc.width - 1, lcdltdc.height - 1, color);
+void LTDC_Clear(uint32_t color, uint16_t *framebuffer) {
+    LTDC_Fill(0, 0, lcdltdc.width - 1, lcdltdc.height - 1, color, framebuffer);
 }
 
 // LTDC时钟(Fdclk)设置函数

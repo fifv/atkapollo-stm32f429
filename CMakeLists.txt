@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.31)
 
 #
 # This file is generated only once,
@@ -17,7 +17,6 @@ set(CMAKE_C_EXTENSIONS ON)
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE "Debug")
 endif()
-
 # Set the project name
 set(CMAKE_PROJECT_NAME KY-21-304)
 
@@ -27,12 +26,38 @@ include("cmake/gcc-arm-none-eabi.cmake")
 # Enable compile command to ease indexing with e.g. clangd
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 
-# Enable CMake support for ASM and C languages
-enable_language(C ASM)
-
 # Core project settings
 project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})
+
+# Enable CMake support for ASM and C languages
+enable_language(C ASM)
+
+# add_compile_options(-fdata-sections -ffunction-sections)
+# add_link_options(-Wl,--gc-sections)
+
+include(CheckIPOSupported)
+check_ipo_supported(RESULT supported OUTPUT error)
+message(CheckIPOSupported: ${supported})
+if(supported)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION TRUE)
+endif()
+
+# include_directories(Core/Inc)
+set (LV_CONF_BUILD_DISABLE_DEMOS OFF)
+set (LV_CONF_BUILD_DISABLE_EXAMPLES ON)
+add_subdirectory(Drivers/lvgl)
+target_include_directories(lvgl PUBLIC
+    Core/Inc # lv_conf.h
+    Drivers/STM32F4xx_HAL_Driver/Inc # stm32f4xx_hal.h
+    Drivers/CMSIS/Device/ST/STM32F4xx/Include # stm32f4xx.h
+    Drivers/CMSIS/Include # core_cm4.h
+)
+target_compile_definitions(lvgl PUBLIC STM32F429xx)
+target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
+# target_compile_options(lvgl PUBLIC -fdata-sections -ffunction-sections)
+# target_compile_options(lvgl_demos PUBLIC -fdata-sections -ffunction-sections)
+# target_compile_options(lvgl_examples PUBLIC -fdata-sections -ffunction-sections -flto)
 
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
@@ -48,7 +73,16 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
+    Core/Src/gui.cpp
     Core/Src/ltdc_driver.c
+    Core/Src/fonts/lantingyuan_24.c
+    Core/Src/fonts/lantingyuan_14.c
+    # Core/Src/touch_driver.c
+    Drivers/ALIENTEK/gt9271.c
+    Drivers/ALIENTEK/ctiic.c
+    # Drivers/ALIENTEK/touch.c
+    # Drivers/ALIENTEK/24cxx.c
+    # Drivers/ALIENTEK/myiic.c
     # Drivers/ALIENTEK/lcd.c
     # Drivers/ALIENTEK/ltdc.c
     # Drivers/ALIENTEK/sdram.c
@@ -61,6 +95,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
+    Drivers
     Drivers/ALIENTEK
 )
 
@@ -74,4 +109,11 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
 
     # Add user defined libraries
+    lvgl::lvgl
+    # lvgl::examples
+    lvgl::demos
 )
+
+# target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
+#      -Wl,--gc-sections
+# )
