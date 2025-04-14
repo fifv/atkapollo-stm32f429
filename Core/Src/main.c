@@ -21,6 +21,7 @@
 #include "dma2d.h"
 #include "i2c.h"
 #include "ltdc.h"
+#include "spi.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
@@ -503,6 +504,123 @@ static void try_draw_lcd() {
     count++;
 }
 
+enum W25X_COMMAND {
+    W25X_WriteEnable = 0x06,
+    W25X_WriteDisable = 0x04,
+    W25X_ReadStatusReg1 = 0x05,
+    W25X_ReadStatusReg2 = 0x35,
+    W25X_ReadStatusReg3 = 0x15,
+    W25X_WriteStatusReg1 = 0x01,
+    W25X_WriteStatusReg2 = 0x31,
+    W25X_WriteStatusReg3 = 0x11,
+    W25X_ReadData = 0x03,
+    W25X_FastReadData = 0x0B,
+    W25X_FastReadDual = 0x3B,
+    W25X_PageProgram = 0x02,
+    W25X_BlockErase = 0xD8,
+    W25X_SectorErase = 0x20,
+    W25X_ChipErase = 0xC7,
+    W25X_PowerDown = 0xB9,
+    W25X_ReleasePowerDown = 0xAB,
+    W25X_DeviceID = 0xAB,
+    W25X_ManufactDeviceID = 0x90,
+    W25X_JedecDeviceID = 0x9F,
+    W25X_Enable4ByteAddr = 0xB7,
+    W25X_Exit4ByteAddr = 0xE9,
+};
+uint8_t FLASH_ReadWriteByte(uint8_t tx_data) {
+    uint8_t rx_data;
+    HAL_SPI_TransmitReceive(&hspi5, &tx_data, &rx_data, 1, 1000);
+    return rx_data; // 返回收到的数据
+}
+void FLASH_SendAddress(uint32_t address) {
+    uint8_t address_data[] = {
+        address >> 24,
+        address >> 16,
+        address >> 8,
+        address >> 0,
+    };
+    HAL_SPI_Transmit(&hspi5, address_data, 4, 1000);
+}
+/* wait for writing, 等待BUSY位清空 */
+void FLASH_WaitForBusy(void) {
+    /* wait for writing, 等待BUSY位清空 */
+    while (true) {
+        HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_RESET); // 使能器件
+        FLASH_ReadWriteByte(W25X_ReadStatusReg1);             // 发送读取状态寄存器命令
+        const bool busy = (FLASH_ReadWriteByte(0Xff) & 0x01) == 0x01;
+        HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_SET); // 取消片选
+        if (!busy) {
+            break;
+        }
+    }
+}
+
+#define SELECT_SPI(code)                                                                                                         \
+    do {                                                                                                                         \
+        HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_RESET);                                                                    \
+        code HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_SET);                                                                 \
+    } while (0);
+
+
+void try_spi_flash(void) {
+    /**
+     * Notes:
+     * 1. minimal write unit is page (256 Bytes), minimal erase unit is sector (4096 Bytes)
+     * 2. must erase sector before write, write to non-0xFF cause failure
+     * 3. write will be disabled after program/erase, don't forget to enable write
+     * 4. after write/erase, must wait the status register not BUSY before start reading
+     */
+    uint32_t address_to_test = 4096;
+
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_RESET);
+    FLASH_ReadWriteByte(W25X_Enable4ByteAddr);
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_SET);
+
+    /* 1. erase sector, required, otherwise write will failed if sector is not 0xFF */
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_RESET);
+    FLASH_ReadWriteByte(W25X_WriteEnable);
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_SET);
+
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_RESET); // 使能器件
+    FLASH_ReadWriteByte(W25X_SectorErase);                // 发送扇区擦除指令
+    FLASH_SendAddress(address_to_test / 4096 * 4096);
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_SET); // 取消片选
+
+    FLASH_WaitForBusy();
+
+    /* 2. write */
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_RESET);
+    FLASH_ReadWriteByte(W25X_WriteEnable);
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_SET);
+
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_RESET);
+    FLASH_ReadWriteByte(W25X_PageProgram);
+    FLASH_SendAddress(address_to_test);
+    HAL_SPI_Transmit(&hspi5, (uint8_t *)"1sddf", 7, 1000);
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_SET);
+
+    FLASH_WaitForBusy();
+
+    /* 3. read */
+    uint8_t rx_data[128] = "NULLNULLNULLNULL";
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_RESET);
+    FLASH_ReadWriteByte(W25X_ReadData);
+    FLASH_SendAddress(address_to_test);
+    HAL_SPI_Receive(&hspi5, rx_data, 7, 1000);
+    HAL_GPIO_WritePin(GPIOF, GPIO_PIN_6, GPIO_PIN_SET);
+
+    HAL_Delay(100);
+
+    println("SPI received: %s", rx_data);
+}
+void try_spi_flash2(void) {
+    uint8_t rx_data[128] = "NULLNULLNULLNULL";
+    W25Q256_Write((uint8_t *)"13ff2", 0x123, 7);
+    // HAL_Delay(100);
+    W25Q256_Read(rx_data, 0x123, 7);
+    println("SPI received: %s", rx_data);
+}
 
 /* USER CODE END 0 */
 
@@ -542,6 +660,7 @@ int main(void) {
     MX_I2C2_Init();
     MX_I2C3_Init();
     MX_TIM1_Init();
+    MX_SPI5_Init();
     /* USER CODE BEGIN 2 */
 
 
@@ -595,13 +714,19 @@ int main(void) {
 
     /* __WARPGATE__LVGL__ */
 
-    draw_lvgl();
+    // draw_lvgl();
 
     println("ltdc_lcd_framebuf: %p, ltdc_lcd_framebuf2: %p", ltdc_lcd_framebuf, ltdc_lcd_framebuf2);
 
     if (false) {
         try_i2c_eeprom();
     }
+
+    if (true) {
+        try_spi_flash();
+        try_spi_flash2();
+    }
+
     GT9271_Init();
 
     /* USER CODE END 2 */
