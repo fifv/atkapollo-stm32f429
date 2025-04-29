@@ -30,6 +30,8 @@ extern "C" {
 
 /* USER CODE BEGIN Includes */
 
+#include <lwip/netif.h>
+
 /* USER CODE END Includes */
 
 extern ETH_HandleTypeDef heth;
@@ -41,6 +43,10 @@ extern ETH_HandleTypeDef heth;
 void MX_ETH_Init(void);
 
 /* USER CODE BEGIN Prototypes */
+
+extern struct netif netif;
+void init_network(struct netif *netif);
+void handle_network(struct netif *netif);
 
 /* USER CODE END Prototypes */
 

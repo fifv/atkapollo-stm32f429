@@ -19,9 +19,9 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "dma2d.h"
+#include "eth.h"
 #include "i2c.h"
 #include "ltdc.h"
-#include "lwip.h"
 #include "spi.h"
 #include "tim.h"
 #include "usart.h"
@@ -41,11 +41,7 @@
 #include "gt9271.h"
 #include "gui.h"
 #include "ad9959.h"
-// #include <lwip/init.h>
-// #include <lwip/netif.h>
-// #include <lwip/dhcp.h>
-// #include <lwip/timeouts.h>
-// #include <lwip/apps/httpd.h>
+
 
 /* USER CODE END Includes */
 
@@ -696,7 +692,7 @@ int main(void) {
     MX_I2C3_Init();
     MX_TIM1_Init();
     MX_SPI5_Init();
-    MX_LWIP_Init();
+    MX_ETH_Init();
     /* USER CODE BEGIN 2 */
 
 
@@ -771,7 +767,7 @@ int main(void) {
     AD9959_Init();
 
     /* try malloc() */
-    if (false) {
+    if (true) {
         uint32_t *ttt = malloc((1024 * 1024 * 2 - 20) * sizeof(uint32_t));
         if (ttt != NULL) {
             ttt[1234] = 123234;
@@ -820,8 +816,7 @@ int main(void) {
         println("AD9959_ReadData = 0x%X 0x%X 0x%X 0x%X", ddd[0], ddd[1], ddd[2], ddd[3]);
     }
 
-    // struct netif netif;
-    // init_network(&netif);
+
 
 
 
@@ -831,47 +826,51 @@ int main(void) {
     /* USER CODE BEGIN WHILE */
 
     while (1) {
-        // if (HAL_GetTick() == 3000) {
-        //     static int done = 0;
-        //     if (done == 0) {
-        //         println("construct ARP");
-        //         uint8_t buffer[] = {
-        //             // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
-        //             0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,                         /*  */
-        //             0x00, 0x80, 0xE1, 0x01, 0x00, 0x00,                         /*  */
-        //             0x08, 0x06, 0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01, /* ARP */
+        /* try send raw ethernet frame */
+        if (false) {
+            if (HAL_GetTick() == 3000) {
+                static int done = 0;
+                if (done == 0) {
+                    println("construct ARP");
+                    uint8_t buffer[] = {
+                        // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
+                        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,                         /*  */
+                        0x00, 0x80, 0xE1, 0x01, 0x00, 0x00,                         /*  */
+                        0x08, 0x06, 0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01, /* ARP */
 
-        //             0x00, 0x80, 0xE1, 0x01, 0x00, 0x00, /*  */
-        //             0xC0, 0xA8, 0x01, 0x20,             /*  */
-        //             // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
-        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /*  */
-        //             0xC0, 0xA8, 0x01, 0x7B,             /*  */
-        //             // 0x00, 0x00, 0x00, 0x00,             /*  */
-        //             // 0x00, 0x00, 0x00, 0x00,             /*  */
-        //             // 0x00, 0x00, 0x00, 0x00,             /*  */
-        //             // 0x00, 0x00, 0x00, 0x00,             /*  */
-        //             // // 0x00, 0x00, 0x00, 0x00,             /*  */
-        //             // 0x00, 0x00, /*  */
-        //         };
-        //         ETH_BufferTypeDef TxBuffer = {
-        //             .buffer = buffer,
-        //             .len = sizeof(buffer),
-        //             .next = NULL,
-        //         };
-        //         ETH_TxPacketConfigTypeDef pTxConfig = {
-        //             .TxBuffer = &TxBuffer, .Length = sizeof(buffer),
+                        0x00, 0x80, 0xE1, 0x01, 0x00, 0x00, /*  */
+                        0xC0, 0xA8, 0x01, 0x20,             /*  */
+                        // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
+                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /*  */
+                        0xC0, 0xA8, 0x01, 0x7B,             /*  */
+                        // 0x00, 0x00, 0x00, 0x00,             /*  */
+                        // 0x00, 0x00, 0x00, 0x00,             /*  */
+                        // 0x00, 0x00, 0x00, 0x00,             /*  */
+                        // 0x00, 0x00, 0x00, 0x00,             /*  */
+                        // // 0x00, 0x00, 0x00, 0x00,             /*  */
+                        // 0x00, 0x00, /*  */
+                    };
+                    ETH_BufferTypeDef TxBuffer = {
+                        .buffer = buffer,
+                        .len = sizeof(buffer),
+                        .next = NULL,
+                    };
+                    ETH_TxPacketConfigTypeDef pTxConfig = {
+                        .TxBuffer = &TxBuffer, .Length = sizeof(buffer),
 
-        //             // .Attributes = ETH_TX_PACKETS_FEATURES_CSUM | ETH_TX_PACKETS_FEATURES_CRCPAD,
-        //             // .ChecksumCtrl = ETH_CHECKSUM_IPHDR_PAYLOAD_INSERT_PHDR_CALC,
-        //             // .CRCPadCtrl = ETH_CRC_PAD_INSERT,
-        //         };
-        //         if (HAL_ETH_Transmit(&heth, &pTxConfig, 1000) == HAL_OK) {
-        //             println("HAL_ETH_Transmit success");
-        //         };
+                        .Attributes = ETH_TX_PACKETS_FEATURES_CSUM | ETH_TX_PACKETS_FEATURES_CRCPAD,
+                        .ChecksumCtrl = ETH_CHECKSUM_IPHDR_PAYLOAD_INSERT_PHDR_CALC,
+                        .CRCPadCtrl = ETH_CRC_PAD_INSERT,
+                    };
+                    if (HAL_ETH_Transmit(&heth, &pTxConfig, 1000) == HAL_OK) {
+                        println("HAL_ETH_Transmit success");
+                    };
 
-        //         done = 1;
-        //     }
-        // }
+                    done = 1;
+                }
+            }
+        }
+
         // if ((tp_dev.sta & (1 << 0)) == 1) {
         //     println("tp_dev.sta: 0x%x, (%d, %d)", tp_dev.sta, tp_dev.x[0], tp_dev.y[0]);
         // }
@@ -886,8 +885,8 @@ int main(void) {
         // print("return_of_lv_timer_handler: %lu\n", return_of_lv_timer_handler);
         // HAL_LTDC_Relaod(&hltdc, LTDC_RELOAD_VERTICAL_BLANKING);
 
-        // handle_network(&netif);
-        MX_LWIP_Process();
+        handle_network(&netif);
+        // MX_LWIP_Process();
 
         if (count % 2000 == 0) {
             HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_1); /* RED, Active Low */
