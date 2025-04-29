@@ -215,4 +215,21 @@ void HAL_I2C_MspDeInit(I2C_HandleTypeDef* i2cHandle)
 
 /* USER CODE BEGIN 1 */
 
+void PCF8574_WriteBit(uint8_t bit_index, uint8_t bit_value) {
+    const uint8_t PCF8574_ADDR = 0x40;
+
+    uint8_t rx_data[] = {0};
+    if (HAL_I2C_Master_Receive(&hi2c2, PCF8574_ADDR, rx_data, 1, 1000) == HAL_OK) {};
+
+    uint8_t data = rx_data[0];
+    if (bit_value == 0) {
+        data &= ~(1 << bit_index);
+    } else {
+        data |= (1 << bit_index);
+    }
+
+    uint8_t tx_data[] = {data};
+    if (HAL_I2C_Master_Transmit(&hi2c2, PCF8574_ADDR, tx_data, 1, 1000) == HAL_OK) {};
+}
+
 /* USER CODE END 1 */

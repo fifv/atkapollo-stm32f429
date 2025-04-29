@@ -57,6 +57,24 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define AD9959_SDIO0_Pin GPIO_PIN_3
+#define AD9959_SDIO0_GPIO_Port GPIOE
+#define SPI_FLASH_CS_Pin GPIO_PIN_6
+#define SPI_FLASH_CS_GPIO_Port GPIOF
+#define AD9959_CS_Pin GPIO_PIN_4
+#define AD9959_CS_GPIO_Port GPIOA
+#define AD9959_SCLK_Pin GPIO_PIN_5
+#define AD9959_SCLK_GPIO_Port GPIOA
+#define AD9959_RST_Pin GPIO_PIN_6
+#define AD9959_RST_GPIO_Port GPIOA
+#define LED_GREEN_Pin GPIO_PIN_0
+#define LED_GREEN_GPIO_Port GPIOB
+#define LED_RED_Pin GPIO_PIN_1
+#define LED_RED_GPIO_Port GPIOB
+#define AD9959_UPDATE_Pin GPIO_PIN_8
+#define AD9959_UPDATE_GPIO_Port GPIOA
+#define LCD_BACKLIGHT_Pin GPIO_PIN_5
+#define LCD_BACKLIGHT_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 

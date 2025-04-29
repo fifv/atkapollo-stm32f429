@@ -170,6 +170,12 @@ SECTIONS
         PROVIDE(__lvgl_mem_end = .);
     } >SDRAM
 
+    .sdram_heap (NOLOAD) : {
+        __sdram_heap_start__ = .;
+        . = . + 0x800000; /* heap in SDRAM */
+        __sdram_heap_end__ = .;
+    } >SDRAM
+
   _siccmram = LOADADDR(.ccmram);
 
   /* CCM-RAM section 

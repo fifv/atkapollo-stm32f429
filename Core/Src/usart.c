@@ -21,7 +21,9 @@
 #include "usart.h"
 
 /* USER CODE BEGIN 0 */
-
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
 /* USER CODE END 0 */
 
 UART_HandleTypeDef huart1;
@@ -110,5 +112,47 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
 }
 
 /* USER CODE BEGIN 1 */
+
+void println(const char *format, ...) {
+    char msg[256];
+    va_list args;
+    va_start(args, format);
+    int len = vsnprintf(msg, sizeof(msg), format, args);
+    va_end(args);
+
+    if (len < 0) {
+        return; // Handle formatting error
+    }
+    msg[len] = '\n';     // Append newline
+    msg[len + 1] = '\0'; // Null-terminate the string
+
+    HAL_UART_Transmit(&huart1, (const uint8_t *)msg, strlen(msg), 1000);
+}
+
+
+
+#ifdef __GNUC__
+#define PUTCHAR_PROTOTYPE int __io_putchar(int ch)
+#define GETCHAR_PROTOTYPE int __io_getchar(FILE *f)
+#else
+#define PUTCHAR_PROTOTYPE int fputc(int ch, FILE *f)
+#define GETCHAR_PROTOTYPE int fgetc(FILE *f)
+#endif /* __GNUC__ */
+
+PUTCHAR_PROTOTYPE {
+	HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1, 0xFFFF);
+	return ch;
+}
+
+GETCHAR_PROTOTYPE {
+	uint8_t ch = 0;
+	HAL_UART_Receive(&huart1,(uint8_t *)&ch, 1, 0xFFFF);
+	if (ch == '\r')
+	{
+		__io_putchar('\r');
+		ch = '\n';
+	}
+	return __io_putchar(ch);
+}
 
 /* USER CODE END 1 */

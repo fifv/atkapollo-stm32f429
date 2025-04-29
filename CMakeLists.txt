@@ -44,8 +44,10 @@ if(supported)
 endif()
 
 # include_directories(Core/Inc)
-set (LV_CONF_BUILD_DISABLE_DEMOS OFF)
-set (LV_CONF_BUILD_DISABLE_EXAMPLES ON)
+
+##### lvgl #####
+set(LV_CONF_BUILD_DISABLE_DEMOS OFF)
+set(LV_CONF_BUILD_DISABLE_EXAMPLES ON)
 add_subdirectory(Drivers/lvgl)
 target_include_directories(lvgl PUBLIC
     Core/Inc # lv_conf.h
@@ -58,6 +60,20 @@ target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
 # target_compile_options(lvgl PUBLIC -fdata-sections -ffunction-sections)
 # target_compile_options(lvgl_demos PUBLIC -fdata-sections -ffunction-sections)
 # target_compile_options(lvgl_examples PUBLIC -fdata-sections -ffunction-sections -flto)
+
+##### lwip #####
+# set(LWIP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/lwip)
+# set(LWIP_CONTRIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/Drivers/lwip/contrib)
+# set(LWIP_INCLUDE_DIRS
+#     "${LWIP_DIR}/src/include"
+#     "${LWIP_DIR}/contrib"
+#     # "${LWIP_DIR}/contrib/ports/unix/port/include"
+#     Core/Inc/lwip
+#     # "${LWIP_DIR}/contrib/examples/example_app"
+# )
+# # add_subdirectory(Drivers/lwip)
+# include(Drivers/lwip/src/Filelists.cmake)
+# include(Drivers/lwip/contrib/Filelists.cmake)
 
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
@@ -75,6 +91,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     Core/Src/gui.cpp
     Core/Src/ltdc_driver.c
+    Core/Src/ad9959.c
     Core/Src/fonts/lantingyuan_24.c
     Core/Src/fonts/lantingyuan_14.c
     # Core/Src/touch_driver.c
@@ -89,6 +106,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Drivers/ALIENTEK/sys.c
     # Drivers/ALIENTEK/delay.c
     # Drivers/ALIENTEK/usart.c
+    # Core/Src/lwip/sys_arch.c
+
 )
 
 
@@ -112,6 +131,9 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
     lvgl::lvgl
     # lvgl::examples
     lvgl::demos
+
+    # lwipallapps
+    # lwipcore
 )
 
 # target_link_options(${CMAKE_PROJECT_NAME} PRIVATE

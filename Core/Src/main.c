@@ -21,6 +21,7 @@
 #include "dma2d.h"
 #include "i2c.h"
 #include "ltdc.h"
+#include "lwip.h"
 #include "spi.h"
 #include "tim.h"
 #include "usart.h"
@@ -39,6 +40,12 @@
 #include <string.h>
 #include "gt9271.h"
 #include "gui.h"
+#include "ad9959.h"
+// #include <lwip/init.h>
+// #include <lwip/netif.h>
+// #include <lwip/dhcp.h>
+// #include <lwip/timeouts.h>
+// #include <lwip/apps/httpd.h>
 
 /* USER CODE END Includes */
 
@@ -65,6 +72,7 @@
 
 /* Private function prototypes -----------------------------------------------*/
 void SystemClock_Config(void);
+void PeriphCommonClock_Config(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -96,25 +104,28 @@ void draw_rect(struct TheColorRect *rect, uint16_t *framebuffer) {
     );
 }
 
-void println(const char *format, ...) {
-    char msg[256];
-    va_list args;
-    va_start(args, format);
-    int len = vsnprintf(msg, sizeof(msg), format, args);
-    va_end(args);
 
-    if (len < 0) {
-        return; // Handle formatting error
-    }
-    msg[len] = '\n';     // Append newline
-    msg[len + 1] = '\0'; // Null-terminate the string
-
-    HAL_UART_Transmit(&huart1, (const uint8_t *)msg, strlen(msg), 1000);
-}
 
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_0);
     timer_callback_flag = 1;
+    if (htim == &htim1) {
+        // println("TIM1 tick: %d", HAL_GetTick());
+    }
+    if (htim == &htim3) {
+        // println("rand: %d", rand());
+        // println("TIM3 tick: %d", HAL_GetTick());
+        // {
+        //     uint32_t value;
+        //     HAL_ETH_ReadPHYRegister(&heth, 0x00, 31, &value);
+        //     println("eth Special 0x%X", (value) );
+        //     HAL_ETH_ReadPHYRegister(&heth, 0x00, 0, &value);
+        //     println("eth BCR 0x%X", (value) );
+        //     HAL_ETH_ReadPHYRegister(&heth, 0x00, 1, &value);
+        //     println("eth BSR 0x%X", (value) );
+        // }
+    }
+
     // LCD_Clear(WHITE);
 }
 #define DISPLAY_WIDTH   1280
@@ -411,7 +422,7 @@ static void draw_lvgl(void) {
 }
 
 /* try EEPROM(24C02) via I2C */
-static void try_i2c_eeprom() {
+static void try_i2c_eeprom(void) {
     /* 24C02 device address is 1010000(7bit), the function use high-7bit, so 0xA0==0xA1  */
     uint8_t sent_to_eeprom[128] = {0};
     for (int i = 0; i < 128; i++) {
@@ -443,7 +454,25 @@ static void try_i2c_eeprom() {
     // HAL_I2C_Master_Receive(&hi2c2, 40, tmp, 4, 1000);
 }
 
-static void try_draw_lcd() {
+static void try_i2c_pcf8574(void) {
+
+    const uint8_t PCF8574_ADDR = 0x40;
+    uint8_t tx_data[] = {0xFF};
+    if (HAL_I2C_Master_Transmit(&hi2c2, PCF8574_ADDR, tx_data, 1, 1000) == HAL_OK) {}
+
+    HAL_Delay(1);
+
+    uint8_t rx_data[] = {0};
+    if (HAL_I2C_Master_Receive(&hi2c2, PCF8574_ADDR, rx_data, 1, 1000) == HAL_OK) {
+        println("received from PCF8574: 0x%X", rx_data[0]);
+    };
+
+    PCF8574_WriteBit(0, 0);
+    HAL_Delay(1000);
+    PCF8574_WriteBit(0, 1);
+}
+
+static void try_draw_lcd(void) {
     static uint32_t count = 0;
     static struct TheColorRect the_rect = {
         .x = 0,
@@ -622,6 +651,9 @@ void try_spi_flash2(void) {
     println("SPI received: %s", rx_data);
 }
 
+
+
+
 /* USER CODE END 0 */
 
 /**
@@ -646,6 +678,9 @@ int main(void) {
     /* Configure the system clock */
     SystemClock_Config();
 
+    /* Configure the peripherals common clocks */
+    PeriphCommonClock_Config();
+
     /* USER CODE BEGIN SysInit */
 
     /* USER CODE END SysInit */
@@ -661,6 +696,7 @@ int main(void) {
     MX_I2C3_Init();
     MX_TIM1_Init();
     MX_SPI5_Init();
+    MX_LWIP_Init();
     /* USER CODE BEGIN 2 */
 
 
@@ -711,23 +747,83 @@ int main(void) {
 
 
 
-
     /* __WARPGATE__LVGL__ */
 
     // draw_lvgl();
 
-    println("ltdc_lcd_framebuf: %p, ltdc_lcd_framebuf2: %p", ltdc_lcd_framebuf, ltdc_lcd_framebuf2);
+    println("~ Welcome ~");
+    // println("ltdc_lcd_framebuf: %p, ltdc_lcd_framebuf2: %p", ltdc_lcd_framebuf, ltdc_lcd_framebuf2);
 
     if (false) {
         try_i2c_eeprom();
     }
+    if (false) {
+        try_i2c_pcf8574();
+    }
 
-    if (true) {
+    if (false) {
         try_spi_flash();
         try_spi_flash2();
     }
 
     GT9271_Init();
+
+    AD9959_Init();
+
+    /* try malloc() */
+    if (false) {
+        uint32_t *ttt = malloc((1024 * 1024 * 2 - 20) * sizeof(uint32_t));
+        if (ttt != NULL) {
+            ttt[1234] = 123234;
+            println("the number in heap = %d", ttt[1234]);
+        } else {
+            println("failed to alloc");
+        }
+    }
+
+    /* seems eth auto negotiation takes at least 1300ms */
+    // {
+    //     uint32_t value;
+    //     HAL_ETH_ReadPHYRegister(&heth, 0x00, 31, &value);
+    //     println("eth Special 0x%X", (value) );
+    //     HAL_ETH_ReadPHYRegister(&heth, 0x00, 0, &value);
+    //     println("eth BCR 0x%X", (value) );
+    //     HAL_ETH_ReadPHYRegister(&heth, 0x00, 1, &value);
+    //     println("eth BSR 0x%X", (value) );
+    // }
+
+    /* test AD9959 */
+    if (false) {
+        // SDIO0 = 1;
+        // HAL_GPIO_WritePin(AD9959_SDIO0_GPIO_Port, AD9959_SDIO0_Pin, GPIO_PIN_SET);
+
+        // Init_AD9959();
+        // AD9959_Set_Freq(100000);//100000000
+        // AD9959_SetPhase4Channel(0,90,180,270);
+        // AD9959_SetAmp4Channel(1023,1023,1023,1023);
+        // IO_Update();//注意,设置参数后不会马上生效,需要调用一下这个函数让配置生效
+
+        // AD9959_SweepFrequency(3, 1, 50000000, 1, 255, 0);
+        // AD9959_IoUpdate();
+        // HAL_GPIO_WritePin(AD9959_RST_GPIO_Port, AD9959_RST_Pin, GPIO_PIN_RESET);
+        // while (true) {
+        //     HAL_GPIO_WritePin(AD9959_SCLK_GPIO_Port, AD9959_SCLK_Pin, GPIO_PIN_RESET);
+        //     // WRT(SDIO0, 0);
+        //     AD9959_Delay(2);
+        //     HAL_GPIO_WritePin(AD9959_SCLK_GPIO_Port, AD9959_SCLK_Pin, GPIO_PIN_SET);
+        //     AD9959_Delay(2);
+        // }
+
+        HAL_Delay(100);
+        uint8_t ddd[8] = {0};
+        AD9959_ReadData(CFTW0_ADD | 0x80, 4, ddd);
+        println("AD9959_ReadData = 0x%X 0x%X 0x%X 0x%X", ddd[0], ddd[1], ddd[2], ddd[3]);
+    }
+
+    // struct netif netif;
+    // init_network(&netif);
+
+
 
     /* USER CODE END 2 */
 
@@ -735,6 +831,47 @@ int main(void) {
     /* USER CODE BEGIN WHILE */
 
     while (1) {
+        // if (HAL_GetTick() == 3000) {
+        //     static int done = 0;
+        //     if (done == 0) {
+        //         println("construct ARP");
+        //         uint8_t buffer[] = {
+        //             // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
+        //             0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,                         /*  */
+        //             0x00, 0x80, 0xE1, 0x01, 0x00, 0x00,                         /*  */
+        //             0x08, 0x06, 0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01, /* ARP */
+
+        //             0x00, 0x80, 0xE1, 0x01, 0x00, 0x00, /*  */
+        //             0xC0, 0xA8, 0x01, 0x20,             /*  */
+        //             // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
+        //             0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /*  */
+        //             0xC0, 0xA8, 0x01, 0x7B,             /*  */
+        //             // 0x00, 0x00, 0x00, 0x00,             /*  */
+        //             // 0x00, 0x00, 0x00, 0x00,             /*  */
+        //             // 0x00, 0x00, 0x00, 0x00,             /*  */
+        //             // 0x00, 0x00, 0x00, 0x00,             /*  */
+        //             // // 0x00, 0x00, 0x00, 0x00,             /*  */
+        //             // 0x00, 0x00, /*  */
+        //         };
+        //         ETH_BufferTypeDef TxBuffer = {
+        //             .buffer = buffer,
+        //             .len = sizeof(buffer),
+        //             .next = NULL,
+        //         };
+        //         ETH_TxPacketConfigTypeDef pTxConfig = {
+        //             .TxBuffer = &TxBuffer, .Length = sizeof(buffer),
+
+        //             // .Attributes = ETH_TX_PACKETS_FEATURES_CSUM | ETH_TX_PACKETS_FEATURES_CRCPAD,
+        //             // .ChecksumCtrl = ETH_CHECKSUM_IPHDR_PAYLOAD_INSERT_PHDR_CALC,
+        //             // .CRCPadCtrl = ETH_CRC_PAD_INSERT,
+        //         };
+        //         if (HAL_ETH_Transmit(&heth, &pTxConfig, 1000) == HAL_OK) {
+        //             println("HAL_ETH_Transmit success");
+        //         };
+
+        //         done = 1;
+        //     }
+        // }
         // if ((tp_dev.sta & (1 << 0)) == 1) {
         //     println("tp_dev.sta: 0x%x, (%d, %d)", tp_dev.sta, tp_dev.x[0], tp_dev.y[0]);
         // }
@@ -748,6 +885,9 @@ int main(void) {
         uint32_t return_of_lv_timer_handler = lv_timer_handler();
         // print("return_of_lv_timer_handler: %lu\n", return_of_lv_timer_handler);
         // HAL_LTDC_Relaod(&hltdc, LTDC_RELOAD_VERTICAL_BLANKING);
+
+        // handle_network(&netif);
+        MX_LWIP_Process();
 
         if (count % 2000 == 0) {
             HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_1); /* RED, Active Low */
@@ -827,6 +967,22 @@ void SystemClock_Config(void) {
     RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV2;
 
     if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_5) != HAL_OK) {
+        Error_Handler();
+    }
+}
+
+/**
+ * @brief Peripherals Common Clock Configuration
+ * @retval None
+ */
+void PeriphCommonClock_Config(void) {
+    RCC_PeriphCLKInitTypeDef PeriphClkInitStruct = {0};
+
+    /** Initializes the peripherals clock
+     */
+    PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_TIM;
+    PeriphClkInitStruct.TIMPresSelection = RCC_TIMPRES_ACTIVATED;
+    if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct) != HAL_OK) {
         Error_Handler();
     }
 }

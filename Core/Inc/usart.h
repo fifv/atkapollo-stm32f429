@@ -42,6 +42,8 @@ void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN Prototypes */
 
+void println(const char *format, ...);
+
 /* USER CODE END Prototypes */
 
 #ifdef __cplusplus
