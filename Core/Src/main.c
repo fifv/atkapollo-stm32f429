@@ -646,7 +646,50 @@ void try_spi_flash2(void) {
     W25Q256_Read(rx_data, 0x123, 7);
     println("SPI received: %s", rx_data);
 }
+void try_ethernet_arp() {
+    if (HAL_GetTick() == 3000) {
+        static int done = 0;
+        if (done == 0) {
+            println("construct ARP");
+            uint8_t buffer[] = {
+                // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
+                0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,                         /*  */
+                0x00, 0x80, 0xE1, 0x01, 0x00, 0x00,                         /*  */
+                0x08, 0x06, 0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01, /* ARP */
 
+                0x00, 0x80, 0xE1, 0x01, 0x00, 0x00, /*  */
+                0xC0, 0xA8, 0x01, 0x20,             /*  */
+                // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /*  */
+                0xC0, 0xA8, 0x01, 0x7B,             /*  */
+                // 0x00, 0x00, 0x00, 0x00,             /*  */
+                // 0x00, 0x00, 0x00, 0x00,             /*  */
+                // 0x00, 0x00, 0x00, 0x00,             /*  */
+                // 0x00, 0x00, 0x00, 0x00,             /*  */
+                // // 0x00, 0x00, 0x00, 0x00,             /*  */
+                // 0x00, 0x00, /*  */
+            };
+            ETH_BufferTypeDef TxBuffer = {
+                .buffer = buffer,
+                .len = sizeof(buffer),
+                .next = NULL,
+            };
+            ETH_TxPacketConfigTypeDef pTxConfig = {
+                .TxBuffer = &TxBuffer,
+                .Length = sizeof(buffer),
+
+                .Attributes = ETH_TX_PACKETS_FEATURES_CSUM | ETH_TX_PACKETS_FEATURES_CRCPAD,
+                .ChecksumCtrl = ETH_CHECKSUM_IPHDR_PAYLOAD_INSERT_PHDR_CALC,
+                .CRCPadCtrl = ETH_CRC_PAD_INSERT,
+            };
+            if (HAL_ETH_Transmit(&heth, &pTxConfig, 1000) == HAL_OK) {
+                println("HAL_ETH_Transmit success");
+            };
+
+            done = 1;
+        }
+    }
+}
 
 
 
@@ -828,47 +871,7 @@ int main(void) {
     while (1) {
         /* try send raw ethernet frame */
         if (false) {
-            if (HAL_GetTick() == 3000) {
-                static int done = 0;
-                if (done == 0) {
-                    println("construct ARP");
-                    uint8_t buffer[] = {
-                        // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
-                        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,                         /*  */
-                        0x00, 0x80, 0xE1, 0x01, 0x00, 0x00,                         /*  */
-                        0x08, 0x06, 0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01, /* ARP */
-
-                        0x00, 0x80, 0xE1, 0x01, 0x00, 0x00, /*  */
-                        0xC0, 0xA8, 0x01, 0x20,             /*  */
-                        // 0x30, 0x43, 0xD7, 0xEF, 0xAA, 0xF9, /*  */
-                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /*  */
-                        0xC0, 0xA8, 0x01, 0x7B,             /*  */
-                        // 0x00, 0x00, 0x00, 0x00,             /*  */
-                        // 0x00, 0x00, 0x00, 0x00,             /*  */
-                        // 0x00, 0x00, 0x00, 0x00,             /*  */
-                        // 0x00, 0x00, 0x00, 0x00,             /*  */
-                        // // 0x00, 0x00, 0x00, 0x00,             /*  */
-                        // 0x00, 0x00, /*  */
-                    };
-                    ETH_BufferTypeDef TxBuffer = {
-                        .buffer = buffer,
-                        .len = sizeof(buffer),
-                        .next = NULL,
-                    };
-                    ETH_TxPacketConfigTypeDef pTxConfig = {
-                        .TxBuffer = &TxBuffer, .Length = sizeof(buffer),
-
-                        .Attributes = ETH_TX_PACKETS_FEATURES_CSUM | ETH_TX_PACKETS_FEATURES_CRCPAD,
-                        .ChecksumCtrl = ETH_CHECKSUM_IPHDR_PAYLOAD_INSERT_PHDR_CALC,
-                        .CRCPadCtrl = ETH_CRC_PAD_INSERT,
-                    };
-                    if (HAL_ETH_Transmit(&heth, &pTxConfig, 1000) == HAL_OK) {
-                        println("HAL_ETH_Transmit success");
-                    };
-
-                    done = 1;
-                }
-            }
+            try_ethernet_arp();
         }
 
         // if ((tp_dev.sta & (1 << 0)) == 1) {
