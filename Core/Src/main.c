@@ -767,8 +767,8 @@ int main(void) {
     AD9959_Init();
 
     /* try malloc() */
-    if (true) {
-        uint32_t *ttt = malloc((1024 * 1024 * 2 - 20) * sizeof(uint32_t));
+    if (false) {
+        uint32_t *ttt = malloc((1024 * 1024 * 2 - 2000) * sizeof(uint32_t));
         if (ttt != NULL) {
             ttt[1234] = 123234;
             println("the number in heap = %d", ttt[1234]);
@@ -888,7 +888,7 @@ int main(void) {
         handle_network(&netif);
         // MX_LWIP_Process();
 
-        if (count % 2000 == 0) {
+        if (count % 20000 == 0) {
             HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_1); /* RED, Active Low */
 
             /* try double-buffering */

@@ -41,13 +41,14 @@ ETH_TxPacketConfig TxConfig;
 #include <lwip/timeouts.h>
 #include <lwip/apps/httpd.h>
 
-uint8_t rx_buffer[2048] = {0};
+// uint8_t rx_buffer[2048] = {0};
 struct netif netif;
 
 /* lwip specific */
-static uint8_t RxAllocStatus;
+static uint8_t g_rx_alloc_status;
 struct MyCustomPbuf {
     struct pbuf_custom pbuf_custom;
+    /* this syntax is used to round up to a multiple of 32bytes, then also aligned to 32bytes */
     uint8_t buff[(ETH_RX_BUF_SIZE + 31) & ~31] __ALIGNED(32);
 };
 enum RxAllocStatusTypeDef {
@@ -76,12 +77,12 @@ void MX_ETH_Init(void) {
 
     /* disable irq stuck this... */
     // __disable_irq();                   // 关闭所有中断，复位过程不能被打断！
-    HAL_NVIC_DisableIRQ(ETH_IRQn);
+    // HAL_NVIC_DisableIRQ(ETH_IRQn);
     PCF8574_WriteBit(ETH_RESET_IO, 1); // 硬件复位
-    HAL_Delay(100);
+    HAL_Delay(15);
     PCF8574_WriteBit(ETH_RESET_IO, 0); // 复位结束
-    HAL_Delay(100);
-    HAL_NVIC_EnableIRQ(ETH_IRQn);
+    // HAL_Delay(15);
+    // HAL_NVIC_EnableIRQ(ETH_IRQn);
 
     // __enable_irq(); // 开启所有中断
 
@@ -114,13 +115,6 @@ void MX_ETH_Init(void) {
     TxConfig.CRCPadCtrl = ETH_CRC_PAD_INSERT;
     /* USER CODE BEGIN ETH_Init 2 */
 
-    /**
-     * lwip's pool must be inited before HAL_ETH_Start
-     * as soon as HAL_ETH_Start is called, HAL will call HAL_ETH_RxAllocateCallback,
-     * which try to malloc the pool, which cause error
-     */
-    LWIP_MEMPOOL_INIT(RX_POOL);
-    HAL_ETH_Start(&heth);
 
     init_network(&netif);
 
@@ -232,7 +226,7 @@ static void netif_status_callback(struct netif *netif) {
     printf("netif status changed <%s> %s\n", netif_is_up(netif) ? "up" : "down", ip4addr_ntoa(netif_ip4_addr(netif)));
 }
 
-static err_t my_netif_output(struct netif *netif, struct pbuf *p) {
+static err_t my_netif_output(struct netif *netif, struct pbuf *pbuf_to_send) {
     (void)netif;
 
     LINK_STATS_INC(link.xmit);
@@ -240,18 +234,27 @@ static err_t my_netif_output(struct netif *netif, struct pbuf *p) {
 
 
     /* Start MAC transmit here */
+
+    /**
+     * we need send ETH_TxPacketConfigTypeDef to HAL,
+     * which contains a ETH_BufferTypeDef,
+     * which is a link list.
+     *
+     * we also got a link list pbuf from lwip,
+     * all what we need to do is construct ETH_BufferTypeDef from pbuf
+     */
     ETH_BufferTypeDef tx_buffers[ETH_TX_DESC_CNT] = {0};
 
     ETH_TxPacketConfigTypeDef tx_config = {
         .Attributes = ETH_TX_PACKETS_FEATURES_CSUM | ETH_TX_PACKETS_FEATURES_CRCPAD,
         .ChecksumCtrl = ETH_CHECKSUM_IPHDR_PAYLOAD_INSERT_PHDR_CALC,
         .CRCPadCtrl = ETH_CRC_PAD_INSERT,
-        .Length = p->tot_len,
+        .Length = pbuf_to_send->tot_len,
         .TxBuffer = &tx_buffers[0],
     };
 
     uint32_t pbuf_count = 0;
-    for (struct pbuf *current_pbuf = p; current_pbuf != NULL; current_pbuf = current_pbuf->next) {
+    for (struct pbuf *current_pbuf = pbuf_to_send; current_pbuf != NULL; current_pbuf = current_pbuf->next) {
         if (pbuf_count >= ETH_TX_DESC_CNT) {
             return ERR_IF;
         }
@@ -273,7 +276,7 @@ static err_t my_netif_output(struct netif *netif, struct pbuf *p) {
 
     // pbuf_copy_partial(p, mac_send_buffer, p->tot_len, 0);
     {
-        println("link output: p->len = %d, p->tot_len = %d", p->len, p->tot_len);
+        // println("link output: p->len = %d, p->tot_len = %d", p->len, p->tot_len);
         // for (int i = 0; i < p->tot_len; i++) {
         //     if (i > 0) {
         //         printf(" ");
@@ -309,6 +312,13 @@ static err_t my_netif_init(struct netif *netif) {
     return ERR_OK;
 }
 void init_network(struct netif *netif) {
+    /**
+     * lwip's pool must be inited before HAL_ETH_Start
+     * as soon as HAL_ETH_Start is called, HAL will call HAL_ETH_RxAllocateCallback,
+     * which try to malloc the pool, which cause error
+     */
+    LWIP_MEMPOOL_INIT(RX_POOL);
+    HAL_ETH_Start(&heth);
 
     lwip_init();
 
@@ -338,61 +348,71 @@ void init_network(struct netif *netif) {
  *      b. let lwip send data to ethernet through callback `netif->linkoutput = my_netif_output;`
  */
 void handle_network(struct netif *netif) {
+    /* check link status */
     static bool prev_islinkup = false;
-    bool current_islinkup = get_eth_islinkup();
-    /* Check link state, e.g. via MDIO communication with PHY */
-    if (current_islinkup != prev_islinkup) {
-        if (current_islinkup) {
-            netif_set_link_up(netif);
-        } else {
-            netif_set_link_down(netif);
+    static uint32_t prev_check_tick = 0;
+    if (HAL_GetTick() - prev_check_tick > 300 || (int32_t)(HAL_GetTick() - prev_check_tick) < 0) {
+        prev_check_tick = HAL_GetTick();
+        /* slow */
+        bool current_islinkup = get_eth_islinkup();
+        /* Check link state, e.g. via MDIO communication with PHY */
+        if (current_islinkup != prev_islinkup) {
+            if (current_islinkup) {
+                netif_set_link_up(netif);
+            } else {
+                netif_set_link_down(netif);
+            }
+            prev_islinkup = current_islinkup;
         }
-        prev_islinkup = current_islinkup;
     }
+
 
     /*  Check for received frames, feed them to lwIP */
-    // HAL_NVIC_DisableIRQ(ETH_IRQn);
+    /**
+     * here we try to got data from HAL,
+     * then send to lwip via netif->input()
+     *
+     * the main work is done in HAL_ETH_RxLinkCallback()
+     * which:
+     *      1. prepare a buffer
+     *      2. then the caller HAL_ETH_ReadData will start DMA to fill the buffer
+     * then after some ugly void ** casting, we got the pbuf
+     * now send it to lwip
+     * 
+     * Here the `received_pbuf` from HAL_ETH_ReadData() is assigned in `HAL_ETH_RxLinkCallback`,
+     * and a pbuf corresponding to the raw buffer is given,
+     * or NULL is ETH didn't get any new data
+     * The pbuf is wrapped in `struct MyCustomPbuf`, so theoretically I can use some offset 
+     * to get the raw buffer. But I don't need to, netif->input only expect a pbuf.
+     * 
+     * In a nutshell, netif->input expect a pbuf, we provide it in `HAL_ETH_RxLinkCallback`
+     */
+    struct pbuf *received_pbuf = NULL;
+    do {
+        received_pbuf = NULL;
+        if (g_rx_alloc_status == RX_ALLOC_OK) {
+            HAL_ETH_ReadData(&heth, (void **)&received_pbuf);
+        }
+        if (received_pbuf != NULL) {
+            // {
+            //     println("netif->input: p->len = %d, p->tot_len = %d", p->len, p->tot_len);
+            //     for (int i = 0; i < p->tot_len; i++) {
+            //         if (i > 0) {
+            //             printf(" ");
+            //         }
+            //         printf("%02X", ((uint8_t *)p->payload)[i]);
+            //     }
+            //     printf("\n");
+            // }
 
-    // int p;
-    // HAL_ETH_ReadData(&heth, (void **)&p);
-    // if (p != NULL) {
-    //     if (netif->input(p, netif) != ERR_OK) {
-    //         pbuf_free(p);
-    //     }
-    // }
-    {
-
-
-        struct pbuf *p = NULL;
-        do {
-            p = NULL;
-            if (RxAllocStatus == RX_ALLOC_OK) {
-                HAL_ETH_ReadData(&heth, (void **)&p);
+            if (netif->input(received_pbuf, netif) != ERR_OK) {
+                pbuf_free(received_pbuf);
             }
+        }
+    } while (received_pbuf != NULL);
 
 
-            if (p != NULL) {
 
-                // {
-                //     println("netif->input: p->len = %d, p->tot_len = %d", p->len, p->tot_len);
-                //     for (int i = 0; i < p->tot_len; i++) {
-                //         if (i > 0) {
-                //             printf(" ");
-                //         }
-                //         printf("%02X", ((uint8_t *)p->payload)[i]);
-                //     }
-                //     printf("\n");
-                // }
-
-                if (netif->input(p, netif) != ERR_OK) {
-                    pbuf_free(p);
-                }
-            }
-        } while (p != NULL);
-    }
-
-
-    // struct pbuf *p = queue_try_get(&queue);
     // HAL_NVIC_EnableIRQ(ETH_IRQn);
 
     // if (p != NULL) {
@@ -418,6 +438,7 @@ void handle_network(struct netif *netif) {
     /* your application goes here */
 }
 
+/* not used, using polling */
 void HAL_ETH_RxCpltCallback(ETH_HandleTypeDef *heth) {
     println("eth irq!");
     // HAL_ETH_ReadData(heth, rx_buffer);
@@ -433,38 +454,66 @@ void HAL_ETH_RxCpltCallback(ETH_HandleTypeDef *heth) {
  * @param  pbuf: pbuf to be freed
  * @retval None
  */
-void pbuf_free_custom(struct pbuf *p) {
+void my_custom_pbuf_free(struct pbuf *p) {
     struct pbuf_custom *custom_pbuf = (struct pbuf_custom *)p;
     LWIP_MEMPOOL_FREE(RX_POOL, custom_pbuf);
 
     /* If the Rx Buffer Pool was exhausted, signal the ethernetif_input task to
      * call HAL_ETH_GetRxDataBuffer to rebuild the Rx descriptors. */
 
-    if (RxAllocStatus == RX_ALLOC_ERROR) {
-        RxAllocStatus = RX_ALLOC_OK;
+    if (g_rx_alloc_status == RX_ALLOC_ERROR) {
+        g_rx_alloc_status = RX_ALLOC_OK;
     }
 }
-void HAL_ETH_RxAllocateCallback(uint8_t **buff) {
+/**
+ * this is called as soon as HAL_ETH_Start
+ * this seems being called only once
+ *
+ * here the custom lwip pool RX_POOL is `struct MyCustomPbuf` x12
+ * `struct MyCustomPbuf` contains:
+ *      1. `struct pbuf_custom`
+ *      2. the actual buffer, in size of 1536bytes
+ * STM32's ETH use DMA, and it need some buffer to transfer data from and to,
+ * the buffer is allocated by us!
+ * Here we don't manually malloc it but let lwip use its mempool to alloc
+ * (however I use MEM_LIBC_MALLOC==1 and MEMP_MEM_MALLOC==1 so it use malloc internally)
+ *
+ *
+ */
+void HAL_ETH_RxAllocateCallback(uint8_t **output_buffer) {
     // pbuf_alloc(pbuf_layer l, u16_t length, pbuf_type type)
-    struct pbuf_custom *p = LWIP_MEMPOOL_ALLOC(RX_POOL);
-    if (p) {
+    struct MyCustomPbuf *new_custom_pbuf = LWIP_MEMPOOL_ALLOC(RX_POOL);
+    if (new_custom_pbuf) {
         /* Get the buff from the struct pbuf address. */
-        *buff = (uint8_t *)p + offsetof(struct MyCustomPbuf, buff);
-        p->custom_free_function = pbuf_free_custom;
+        // *output_buffer = (uint8_t *)new_custom_pbuf + offsetof(struct MyCustomPbuf, buff);
+        *output_buffer = new_custom_pbuf->buff;
+        new_custom_pbuf->pbuf_custom.custom_free_function = my_custom_pbuf_free;
         /* Initialize the struct pbuf.
          * This must be performed whenever a buffer's allocated because it may be
          * changed by lwIP or the app, e.g., pbuf_free decrements ref. */
-        pbuf_alloced_custom(PBUF_RAW, 0, PBUF_REF, p, *buff, ETH_RX_BUF_SIZE);
+        pbuf_alloced_custom(PBUF_RAW, 0, PBUF_REF, &new_custom_pbuf->pbuf_custom, *output_buffer, ETH_RX_BUF_SIZE);
         // println("LWIP_MEMPOOL_ALLOC success");
-        RxAllocStatus = RX_ALLOC_OK;
+        g_rx_alloc_status = RX_ALLOC_OK;
     } else {
         // LWIP_ASSERT("LWIP_ASSERT", false);
         println("LWIP_MEMPOOL_ALLOC error");
-        RxAllocStatus = RX_ALLOC_ERROR;
-        *buff = NULL;
+        g_rx_alloc_status = RX_ALLOC_ERROR;
+        *output_buffer = NULL;
     }
 }
-void HAL_ETH_RxLinkCallback(void **pStart, void **pEnd, uint8_t *buff, uint16_t Length) {
+/**
+ * this is called in HAL_ETH_ReadData()
+ * this is required to make HAL_ETH_ReadData() can actually got data,
+ * but there is NO documentation AT ALL
+ *
+ * HAL_ETH_ReadData() pass buff and length as input, we need output pStart and pEnd
+ * it's still a mystery how these void ** shit work
+ *
+ * here the *buff is what we gave in HAL_ETH_RxAllocateCallback()
+ * so its a raw buffer in size of 1536bytes, allocated by lwip,
+ * which is wrapped in `struct MyCustomPbuf`, which contains a pbuf
+ */
+void HAL_ETH_RxLinkCallback(void **pStart, void **pEnd, uint8_t *buff, uint16_t length) {
     // if (*pStart == NULL) {
     //     pbuf_alloc(PBUF_RAW)
     // }
@@ -473,28 +522,30 @@ void HAL_ETH_RxLinkCallback(void **pStart, void **pEnd, uint8_t *buff, uint16_t 
 
     struct pbuf **ppStart = (struct pbuf **)pStart;
     struct pbuf **ppEnd = (struct pbuf **)pEnd;
-    struct pbuf *p = NULL;
 
     /* Get the struct pbuf from the buff address. */
-    p = (struct pbuf *)(buff - offsetof(struct MyCustomPbuf, buff));
-    p->next = NULL;
-    p->tot_len = 0;
-    p->len = Length;
+    /**
+     * here the buff is address of MyCustomPbuf.buff, subtract some offset to got the wrapper struct MyCustomPbuf
+     */
+    struct pbuf *pbuf_of_buff = &((struct MyCustomPbuf *)(buff - offsetof(struct MyCustomPbuf, buff)))->pbuf_custom.pbuf;
+    pbuf_of_buff->next = NULL;
+    pbuf_of_buff->tot_len = 0;
+    pbuf_of_buff->len = length;
 
     /* Chain the buffer. */
     if (!*ppStart) {
         /* The first buffer of the packet. */
-        *ppStart = p;
+        *ppStart = pbuf_of_buff;
     } else {
         /* Chain the buffer to the end of the packet. */
-        (*ppEnd)->next = p;
+        (*ppEnd)->next = pbuf_of_buff;
     }
-    *ppEnd = p;
+    *ppEnd = pbuf_of_buff;
 
     /* Update the total length of all the buffers of the chain. Each pbuf in the chain should have its tot_len
      * set to its own length, plus the length of all the following pbufs in the chain. */
-    for (p = *ppStart; p != NULL; p = p->next) {
-        p->tot_len += Length;
+    for (pbuf_of_buff = *ppStart; pbuf_of_buff != NULL; pbuf_of_buff = pbuf_of_buff->next) {
+        pbuf_of_buff->tot_len += length;
     }
 }
 
@@ -504,7 +555,7 @@ void HAL_ETH_RxLinkCallback(void **pStart, void **pEnd, uint8_t *buff, uint16_t 
 
 
 
-/* move from sys_arch.c */
+/* move from sys_arch.c, needed by lwip */
 unsigned int lwip_port_rand(void) {
     return rand();
 }

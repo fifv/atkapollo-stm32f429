@@ -81,14 +81,14 @@
 #define LWIP_NETIF_STATUS_CALLBACK      1
 #define LWIP_NETIF_EXT_STATUS_CALLBACK  1
 
-#define LWIP_DEBUG
+// #define LWIP_DEBUG
 #ifdef LWIP_DEBUG
 
 #define LWIP_DBG_MIN_LEVEL         0
 #define PPP_DEBUG                  LWIP_DBG_OFF
 #define MEM_DEBUG                  LWIP_DBG_OFF
 #define MEMP_DEBUG                 LWIP_DBG_OFF
-#define PBUF_DEBUG                 LWIP_DBG_OFF
+#define PBUF_DEBUG                 LWIP_DBG_ON
 #define API_LIB_DEBUG              LWIP_DBG_OFF
 #define API_MSG_DEBUG              LWIP_DBG_OFF
 #define TCPIP_DEBUG                LWIP_DBG_ON
@@ -129,7 +129,14 @@
 a lot of data that needs to be copied, this should be set high. */
 #define MEM_SIZE               10240
 
+
+/**
+ * idk why but MEM_LIBC_MALLOC==0 and MEMP_MEM_MALLOC==1 cause crash
+ */
 #define MEM_LIBC_MALLOC         1
+
+/* this make pool use malloc, etc. */
+#define MEMP_MEM_MALLOC         1
 
 /* MEMP_NUM_PBUF: the number of memp struct pbufs. If the application
    sends a lot of data out of ROM (or other static memory), this
