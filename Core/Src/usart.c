@@ -1,21 +1,21 @@
 /* USER CODE BEGIN Header */
 /**
-  ******************************************************************************
-  * @file    usart.c
-  * @brief   This file provides code for the configuration
-  *          of the USART instances.
-  ******************************************************************************
-  * @attention
-  *
-  * Copyright (c) 2025 STMicroelectronics.
-  * All rights reserved.
-  *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
-  ******************************************************************************
-  */
+ ******************************************************************************
+ * @file    usart.c
+ * @brief   This file provides code for the configuration
+ *          of the USART instances.
+ ******************************************************************************
+ * @attention
+ *
+ * Copyright (c) 2025 STMicroelectronics.
+ * All rights reserved.
+ *
+ * This software is licensed under terms that can be found in the LICENSE file
+ * in the root directory of this software component.
+ * If no LICENSE file comes with this software, it is provided AS-IS.
+ *
+ ******************************************************************************
+ */
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "usart.h"
@@ -24,6 +24,12 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+
+
+
+uint8_t uart1_rx[1024];
+uint32_t uart1_rx_length;
+
 /* USER CODE END 0 */
 
 UART_HandleTypeDef huart1;
@@ -53,6 +59,7 @@ void MX_USART1_UART_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN USART1_Init 2 */
+    HAL_UART_Receive_IT(&huart1, uart1_rx, 1);
 
   /* USER CODE END USART1_Init 2 */
 
@@ -82,6 +89,9 @@ void HAL_UART_MspInit(UART_HandleTypeDef* uartHandle)
     GPIO_InitStruct.Alternate = GPIO_AF7_USART1;
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
+    /* USART1 interrupt Init */
+    HAL_NVIC_SetPriority(USART1_IRQn, 0, 0);
+    HAL_NVIC_EnableIRQ(USART1_IRQn);
   /* USER CODE BEGIN USART1_MspInit 1 */
 
   /* USER CODE END USART1_MspInit 1 */
@@ -105,6 +115,8 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
     */
     HAL_GPIO_DeInit(GPIOA, GPIO_PIN_9|GPIO_PIN_10);
 
+    /* USART1 interrupt Deinit */
+    HAL_NVIC_DisableIRQ(USART1_IRQn);
   /* USER CODE BEGIN USART1_MspDeInit 1 */
 
   /* USER CODE END USART1_MspDeInit 1 */
@@ -112,6 +124,9 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef* uartHandle)
 }
 
 /* USER CODE BEGIN 1 */
+
+
+
 
 void println(const char *format, ...) {
     char msg[256];
@@ -140,19 +155,28 @@ void println(const char *format, ...) {
 #endif /* __GNUC__ */
 
 PUTCHAR_PROTOTYPE {
-	HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1, 0xFFFF);
-	return ch;
+    HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1, 0xFFFF);
+    return ch;
 }
 
 GETCHAR_PROTOTYPE {
-	uint8_t ch = 0;
-	HAL_UART_Receive(&huart1,(uint8_t *)&ch, 1, 0xFFFF);
-	if (ch == '\r')
-	{
-		__io_putchar('\r');
-		ch = '\n';
-	}
-	return __io_putchar(ch);
+    uint8_t ch = 0;
+    HAL_UART_Receive(&huart1, (uint8_t *)&ch, 1, 0xFFFF);
+    if (ch == '\r') {
+        __io_putchar('\r');
+        ch = '\n';
+    }
+    return __io_putchar(ch);
+}
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
+
+    if (uart1_rx_length + 1 >= 1024) {
+        uart1_rx_length = 0;
+    } else {
+        uart1_rx_length++;
+    }
+    HAL_UART_Receive_IT(huart, &uart1_rx[uart1_rx_length], 1);
 }
 
 /* USER CODE END 1 */

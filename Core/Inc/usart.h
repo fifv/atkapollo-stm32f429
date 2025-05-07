@@ -42,6 +42,9 @@ void MX_USART1_UART_Init(void);
 
 /* USER CODE BEGIN Prototypes */
 
+extern uint8_t uart1_rx[1024];
+extern uint32_t uart1_rx_length;
+
 void println(const char *format, ...);
 
 /* USER CODE END Prototypes */
