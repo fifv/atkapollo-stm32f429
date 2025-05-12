@@ -16,6 +16,8 @@
   *
   ******************************************************************************
   */
+
+
 /* USER CODE END Header */
 /* Define to prevent recursive inclusion -------------------------------------*/
 #ifndef __ETH_H__
@@ -47,6 +49,7 @@ void MX_ETH_Init(void);
 extern struct netif netif;
 void init_network(struct netif *netif);
 void handle_network(struct netif *netif);
+void try_handle_tcp_client(void);
 
 /* USER CODE END Prototypes */
 

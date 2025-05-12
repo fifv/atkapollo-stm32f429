@@ -743,7 +743,7 @@ int main(void) {
 
     uint32_t count = 0;
 
-    const bool ENABLE_NETWORK = false;
+    const bool ENABLE_NETWORK = true;
 
     {
         /* ALIENTEK Specific */
@@ -932,7 +932,7 @@ int main(void) {
             // LTDC_Clear(WHITE);
             // println("uart1_rx_length %d", uart1_rx_length);
 
-            if (true) { /* AD9959 */
+            if (false) { /* AD9959 */
                 static bool is_ad9959_running = false;
                 static uint32_t ccc = 0;
                 if (ccc % 10 == 0) {

@@ -40,6 +40,7 @@ ETH_TxPacketConfig TxConfig;
 #include <lwip/etharp.h>
 #include <lwip/timeouts.h>
 #include <lwip/apps/httpd.h>
+#include "lwip/tcp.h"
 
 // uint8_t rx_buffer[2048] = {0};
 struct netif netif;
@@ -55,8 +56,8 @@ enum RxAllocStatusTypeDef {
     RX_ALLOC_OK = 0x00,
     RX_ALLOC_ERROR = 0x01,
 };
-#define ETH_RX_BUFFER_CNT 12U
-LWIP_MEMPOOL_DECLARE(RX_POOL, ETH_RX_BUFFER_CNT, sizeof(struct MyCustomPbuf), "Zero-copy RX PBUF pool");
+#define ETH_RX_BUFFER_CNT 64U
+LWIP_MEMPOOL_DECLARE(RX_POOL, ETH_RX_BUFFER_CNT, sizeof(struct MyCustomPbuf), "Zero-copy RX PBUF pool")
 
 /* USER CODE END 0 */
 
@@ -81,8 +82,8 @@ void MX_ETH_Init(void) {
     PCF8574_WriteBit(ETH_RESET_IO, 1); // 硬件复位
     HAL_Delay(15);
     PCF8574_WriteBit(ETH_RESET_IO, 0); // 复位结束
-    // HAL_Delay(15);
-    // HAL_NVIC_EnableIRQ(ETH_IRQn);
+                                       // HAL_Delay(15);
+                                       // HAL_NVIC_EnableIRQ(ETH_IRQn);
 
     // __enable_irq(); // 开启所有中断
 
@@ -116,7 +117,7 @@ void MX_ETH_Init(void) {
     /* USER CODE BEGIN ETH_Init 2 */
 
 
-    init_network(&netif);
+    // init_network(&netif);
 
     /* USER CODE END ETH_Init 2 */
 }
@@ -378,13 +379,13 @@ void handle_network(struct netif *netif) {
      *      2. then the caller HAL_ETH_ReadData will start DMA to fill the buffer
      * then after some ugly void ** casting, we got the pbuf
      * now send it to lwip
-     * 
+     *
      * Here the `received_pbuf` from HAL_ETH_ReadData() is assigned in `HAL_ETH_RxLinkCallback`,
      * and a pbuf corresponding to the raw buffer is given,
      * or NULL is ETH didn't get any new data
-     * The pbuf is wrapped in `struct MyCustomPbuf`, so theoretically I can use some offset 
+     * The pbuf is wrapped in `struct MyCustomPbuf`, so theoretically I can use some offset
      * to get the raw buffer. But I don't need to, netif->input only expect a pbuf.
-     * 
+     *
      * In a nutshell, netif->input expect a pbuf, we provide it in `HAL_ETH_RxLinkCallback`
      */
     struct pbuf *received_pbuf = NULL;
@@ -469,10 +470,11 @@ void my_custom_pbuf_free(struct pbuf *p) {
  * this is called as soon as HAL_ETH_Start
  * this seems being called only once
  *
- * here the custom lwip pool RX_POOL is `struct MyCustomPbuf` x12
+ * here the custom lwip pool RX_POOL is `struct MyCustomPbuf` x12 (declared by LWIP_MEMPOOL_DECLARE at the top of this file)
  * `struct MyCustomPbuf` contains:
  *      1. `struct pbuf_custom`
  *      2. the actual buffer, in size of 1536bytes
+ *          - referred by `pbuf_custom.pbuf.payload`
  * STM32's ETH use DMA, and it need some buffer to transfer data from and to,
  * the buffer is allocated by us!
  * Here we don't manually malloc it but let lwip use its mempool to alloc
@@ -504,7 +506,7 @@ void HAL_ETH_RxAllocateCallback(uint8_t **output_buffer) {
 /**
  * this is called in HAL_ETH_ReadData()
  * this is required to make HAL_ETH_ReadData() can actually got data,
- * but there is NO documentation AT ALL
+ * but there is NO documentation AT ALL :(
  *
  * HAL_ETH_ReadData() pass buff and length as input, we need output pStart and pEnd
  * it's still a mystery how these void ** shit work
@@ -554,6 +556,9 @@ void HAL_ETH_RxLinkCallback(void **pStart, void **pEnd, uint8_t *buff, uint16_t 
 
 
 
+// static struct tcp_pcb *pcb;
+// static bool is_connected = false;
+// static bool is_bound = false;
 
 /* move from sys_arch.c, needed by lwip */
 unsigned int lwip_port_rand(void) {
@@ -562,6 +567,498 @@ unsigned int lwip_port_rand(void) {
 
 uint32_t sys_now(void) {
     return HAL_GetTick();
+}
+enum TcpStatus {
+    TCP_NONE = 0,
+    TCP_ACCEPTED,
+    TCP_RECEIVED,
+    TCP_CLOSING,
+};
+struct TcpContext {
+    struct pbuf *tx_pbuf;
+    uint32_t retries;
+    enum TcpStatus status;
+    struct tcp_pcb *pcb;
+    bool is_connected;
+};
+
+
+static void destory_context(struct TcpContext *context) {
+    println(">>>>>> `%s()`", __func__);
+
+    context->is_connected = false;
+
+    tcp_arg(context->pcb, NULL);
+    tcp_sent(context->pcb, NULL);
+    tcp_recv(context->pcb, NULL);
+    tcp_err(context->pcb, NULL);
+    tcp_poll(context->pcb, NULL, 0);
+
+    tcp_close(context->pcb);
+
+    /**
+     * BUG NOTES: MEM BUG! set `context->pcb` to NULL then do something!!! lwip error says "double free"
+     * seems lwip still try to access `context->pcb` even after i do destory
+     */
+    // context->pcb = NULL;
+
+    if (context != NULL) {
+        if (context->tx_pbuf) {
+            /* free the buffer chain if present */
+            pbuf_free(context->tx_pbuf);
+        }
+        // mem_free(context);
+    }
+}
+/**
+ * try to send context.pbuf
+ * if succeed, assign pbuf.next to pbuf
+ */
+static void try_output_data(struct TcpContext *context) {
+
+    /**
+     * loop the chain via `current_tx_pbuf`
+     */
+    err_t prev_write_result = ERR_OK;
+    while ((prev_write_result == ERR_OK) && (context->tx_pbuf != NULL) && (context->tx_pbuf->len <= tcp_sndbuf(context->pcb))) {
+        struct pbuf *current_tx_pbuf = context->tx_pbuf;
+
+        /* enqueue data for transmission */
+        prev_write_result = tcp_write(context->pcb, current_tx_pbuf->payload, current_tx_pbuf->len, 0);
+        if (prev_write_result == ERR_OK) {
+            println(">>>>>> tcp_write %d bytes successfully", context->tx_pbuf->len);
+
+            // u16_t plen = current_tx_pbuf->len;
+            /* continue with next pbuf in chain (if any) */
+            context->tx_pbuf = current_tx_pbuf->next;
+            if (context->tx_pbuf != NULL) {
+                /* new reference! */
+                pbuf_ref(context->tx_pbuf);
+            }
+            /* chop first pbuf from chain */
+            pbuf_free(current_tx_pbuf);
+            /* we can read more data now */
+            // tcp_recved(context->pcb, plen);
+        } else if (prev_write_result == ERR_MEM) {
+            /* we are low on memory, try later / harder, defer to poll */
+            context->tx_pbuf = current_tx_pbuf;
+        } else {
+            /* other problem ?? */
+        }
+    }
+    /**
+     * theoretically
+     */
+    if (prev_write_result == ERR_OK && context->pcb->state == ESTABLISHED) {
+        tcp_output(context->pcb);
+    }
+    if (context->tx_pbuf != NULL) {
+        println(
+            ">>>>>> try_output_data break left data unsent, wr_err: %d, context->tx_pbuf->len: %d, tcp_sndbuf(context->pcb): %d",
+            prev_write_result, context->tx_pbuf->len, tcp_sndbuf(context->pcb)
+        );
+    }
+}
+
+static err_t handle_tcp_connected(void *arg, struct tcp_pcb *tpcb, err_t err) {
+    println(">>>>>> `%s()`", __func__);
+    struct TcpContext *context = (struct TcpContext *)arg;
+    context->status = TCP_ACCEPTED;
+
+    return ERR_OK;
+}
+
+static err_t handle_sent(void *arg, struct tcp_pcb *tpcb, u16_t len) {
+    println(">>>>>> `%s()` len: %d", __func__, len);
+    return ERR_OK;
+
+    struct TcpContext *context = (struct TcpContext *)arg;
+    context->retries = 0;
+
+    if (context->tx_pbuf != NULL) {
+        /* still got pbufs to send */
+        tcp_sent(tpcb, handle_sent);
+        //   tcpecho_raw_send(tpcb, context);
+    } else {
+        /* no more pbufs to send */
+        if (context->status == TCP_CLOSING) {
+            // tcpecho_raw_close(tpcb, context);
+        }
+    }
+    return ERR_OK;
+}
+
+static err_t handle_poll(void *arg, struct tcp_pcb *tpcb) {
+    println(">>>>>> `%s()`", __func__);
+
+    struct TcpContext *context = (struct TcpContext *)arg;
+
+    err_t ret_err;
+    if (context != NULL) {
+        if (context->tx_pbuf != NULL) {
+            /* there is a remaining pbuf (chain)  */
+            try_output_data(context);
+            // tcpecho_raw_send(tpcb, context);
+        } else {
+            /* no remaining pbuf (chain)  */
+            /* close tcp connection after sent */
+            // context->status = TCP_CLOSING;
+            if (context->status == TCP_CLOSING) {
+                // some_close(tpcb, context);
+                /**
+                 * BUG NOTES: we should delete callback while closing, or lwip may still call poll
+                 * and free again
+                 */
+                destory_context(context);
+
+                // tcp_close(context->pcb);
+                // context->pcb = NULL;
+                // context->is_connected = false;
+
+                // if (context != NULL) {
+                //     if (context->tx_pbuf) {
+                //         /* free the buffer chain if present */
+                //         pbuf_free(context->tx_pbuf);
+                //     }
+                //     mem_free(context);
+                // }
+            }
+        }
+        ret_err = ERR_OK;
+    } else {
+        /* nothing to be done */
+        tcp_abort(tpcb);
+        ret_err = ERR_ABRT;
+    }
+    return ret_err;
+}
+
+/**
+ * this is still required on client mode, to receive FIN and close the connection
+ */
+static err_t handle_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *pbuf, err_t err) {
+    println(">>>>>> `%s()` pbuf: %p", __func__, pbuf);
+    struct TcpContext *context = (struct TcpContext *)arg;
+
+    /**
+     * copied from default handler tcp_recv_null()
+     */
+    if (pbuf != NULL) {
+        tcp_recved(context->pcb, pbuf->tot_len);
+        pbuf_free(pbuf);
+    } else if (pbuf == NULL && err == ERR_OK) {
+        /**
+         * remote host closed connection
+         * seems we must close here
+         */
+        context->status = TCP_CLOSING;
+        // context->is_connected = false;
+        // err_t close_result = tcp_close(context->pcb);
+        // context->pcb = NULL;
+        // return close_result;
+    }
+    return ERR_OK;
+
+
+    err_t ret_err;
+    LWIP_ASSERT("arg != NULL", arg != NULL);
+    if (pbuf == NULL) {
+        /* remote host closed connection */
+        context->status = TCP_CLOSING;
+        if (context->tx_pbuf == NULL) {
+            /* we're done sending, close it */
+            // some_close(tpcb, context);
+            tcp_close(context->pcb);
+            context->pcb = NULL;
+            context->is_connected = false;
+
+        } else {
+            /* we're not done yet */
+            // tcpecho_raw_send(tpcb, context);
+        }
+        ret_err = ERR_OK;
+    } else if (err != ERR_OK) {
+        /* cleanup, for unknown reason */
+        LWIP_ASSERT("no pbuf expected here", pbuf == NULL);
+        ret_err = err;
+    } else if (context->status == TCP_ACCEPTED) {
+        /* first data chunk in p->payload */
+        context->status = TCP_RECEIVED;
+        /* store reference to incoming pbuf (chain) */
+        context->tx_pbuf = pbuf;
+        // tcpecho_raw_send(tpcb, context);
+        ret_err = ERR_OK;
+    } else if (context->status == TCP_RECEIVED) {
+        /* read some more data */
+        if (context->tx_pbuf == NULL) {
+            context->tx_pbuf = pbuf;
+            // tcpecho_raw_send(tpcb, context);
+        } else {
+            struct pbuf *ptr;
+
+            /* chain pbufs to the end of what we recv'ed previously  */
+            ptr = context->tx_pbuf;
+            pbuf_cat(ptr, pbuf);
+        }
+        ret_err = ERR_OK;
+    } else {
+        /* unknown es->status, trash data  */
+        tcp_recved(tpcb, pbuf->tot_len);
+        pbuf_free(pbuf);
+        ret_err = ERR_OK;
+    }
+    return ret_err;
+}
+
+static void handle_err(void *arg, err_t err) {
+    struct TcpContext *context = (struct TcpContext *)arg;
+    println(">>>>>> `%s()` : %d state: %d", __func__, err, context->pcb->state);
+
+    /**
+     * seems ALIENTEK and tcpecho_raw don't do tcp_close pcb here, only free there custom structure
+     */
+
+
+    if (err == ERR_RST) {
+        destory_context(context);
+        /**
+         * close or not seems both work
+         * if a pcb is RST'd, seems we can't use that again, lwip will auto deallocate it
+         */
+        // context->is_connected = false;
+        // err_t close_result = tcp_close(context->pcb);
+        // // println(">>>>>> tcp_close: %d", close_result);
+        // context->pcb = NULL;
+
+        // if (context != NULL) {
+        //     if (context->tx_pbuf) {
+        //         /* free the buffer chain if present */
+        //         pbuf_free(context->tx_pbuf);
+        //     }
+        //     mem_free(context);
+        // }
+    }
+    return;
+
+
+    // some_free(context);
+}
+
+/**
+ * A big problem:
+ * When I send data to target, ip available but port inavailable
+ * so got TCP RST. But lwip still consider it connected...
+ *
+ * Error Handling:
+ *      - if remote FIN normally, lwip will call handle_recv with pbuf == NULL
+ *      - if remote RST (e.g. port not open), lwip will call handle_err with err == ERR_RST
+ *      - if can't connect to remote (e.g. ip address not available), lwip will let tcp_connect return ERR_RTE
+ *      -
+ *      -
+ *
+ *
+ * Goal (plan A):
+ * if connected to target, re-use the pcb to send data
+ * if remote closed, set the pcb to NULL so next time we can create a new pcb
+ *      i tried re-use a closed pcb with no luck...
+ *
+ * sending too fast cause stuck:
+ *      try to fix:
+ *          - increase MEMP_NUM_TCP_SEG TCP_SND_BUF TCP_SND_QUEUELEN
+ *          - use SRAM instead of SDRAM
+ *      the TCP_SND_QUEUELEN is important. call tcp_write() will increase that.
+ *      it may be a bug, when the **queuelen** limit is reached, lwip stuck immediately,
+ *      any method is useless unless close the connection
+ *      seems that we should manually manage the queue
+ *
+ *      the tcpecho demo check these before try to tcp_write():
+ *          - last tcp_write() didn't return error
+ *          - context->tx_pbuf->len <= tcp_sndbuf(context->pcb)
+ *              - former is length of data to sent, latter is available space in TCP_SND_BUF
+ *              - it's normal that latter one is triggered
+ *                  - if not checked, tcp_write() will return ERR_MEM, but won't cause stuck
+ *                    as soon as queuelen is healthy
+ * 
+ * design:
+ * we use a static context, which live across all app's life
+ * so don't free it
+ * if server send FIN or RST, we use destory_context() in poll to:
+ *      1. close tcp
+ *      2. free pbuf
+ *      3. clean callback
+ *      4. context->is_connected = false (important)
+ * if we found `context->is_connected == false` in try_handle_tcp_client()
+ * we assign the context->pcb to NULL so that following logic try to create a new pcb
+ * 
+ * Goal (plan B):
+ *
+ *
+ */
+void try_handle_tcp_client(void) {
+
+    static uint32_t count = 0;
+
+    // if (count % 5 == 0) {
+    //     is_connected = false;
+    //     // is_bound = 0;
+    //     if (pcb != NULL) {
+    //         tcp_close(pcb);
+    //         pcb = NULL;
+    //     }
+    // }
+
+
+    /**
+     * to use tcp to connect to others as a client
+     * 1. tcp_new() then [tcp_bind()] (optional)
+     *      - make sure port is not in use, or bind failed
+     *      - keep the pcb in static memory, so we can reuse it
+     *      - you need to create multiple pcb only if you want to use multiple local ports
+     * 2.
+     *
+     * To disconnect from server and reconnect
+     * 1. tcp_close()
+     * 2. seems pcb can't be reused after close, and I didn't find a way to release port
+     *      so I have to create a new pcb with tcp_new() and tcp_bind() with a different port (use 0 to automatically choose)
+     *
+     */
+    static struct TcpContext *context = NULL;
+    // struct TcpContext *context = NULL;
+    // struct TcpContext *context = mem_malloc(sizeof(struct TcpContext));
+    if (context == NULL/*  || !context->is_connected */) {
+        context = mem_malloc(sizeof(struct TcpContext));
+        context->is_connected = false;
+    }
+    if (context->is_connected == false) {
+        context->pcb = NULL;
+        context->retries = 0;
+        context->tx_pbuf = NULL;
+        context->status = TCP_NONE;
+    }
+
+
+    if (context->pcb == NULL) {
+        context->pcb = tcp_new();
+
+        if (context->pcb != NULL) {
+            /**
+             * bind is optional in client
+             */
+            // err_t bind_result = tcp_bind(pcb, IP_ADDR_ANY, 0);
+            // if (bind_result == ERR_OK) {
+            //     println("bind succeeded");
+            //     is_bound = true;
+
+            // } else {
+            //     // tcp_close(pcb);
+            //     // tcp_free(pcb);
+            //     println("why bind failed? %d", bind_result);
+            //     /* TODO: error handle if bind failed */
+            // }
+        } else {
+            println("why tcp_new failed?");
+
+            destory_context(context);
+
+            // tcp_close(context->pcb);
+            // mem_free(context);
+            return;
+        }
+    }
+    if (context->pcb != NULL) {
+
+        ip4_addr_t ipaddr;
+        IP4_ADDR(&ipaddr, 192, 168, 1, 123);
+
+
+
+        if (/* is_bound &&  */ !context->is_connected) {
+            // struct TcpContext *context = (struct TcpContext *)mem_malloc(sizeof(struct TcpContext));
+            tcp_arg(context->pcb, context);
+            tcp_recv(context->pcb, handle_recv);
+            tcp_err(context->pcb, handle_err);
+            tcp_poll(context->pcb, handle_poll, 0);
+            tcp_sent(context->pcb, handle_sent);
+
+            /**
+             * BUG NOTES: check your cable connected!
+             */
+            err_t connect_result = tcp_connect(context->pcb, &ipaddr, 8088, handle_tcp_connected);
+
+
+            if (connect_result == ERR_OK) {
+                println("tcp_connect succeeded");
+                context->is_connected = true;
+                // tcp_sent(pcb, handle_sent);
+            } else {
+                println("why tcp_connect failed? %d", connect_result);
+                /**
+                 * BUG NOTES: may failed with ip routing error (ERR_RTE), don't forget to free
+                 */
+
+                destory_context(context);
+                return;
+                // tcp_close(pcb);
+            }
+        }
+
+        println(">>>>>> pcb state: %d, before tcp_write, pcb->snd_queuelen: %d", context->pcb->state, context->pcb->snd_queuelen);
+
+        /**
+         * after first tcp_connect, state is SYN_SENT
+         * followed by two states:
+         *      - ESTABLISHED if server respond with ACK SYN
+         *      - CLOSED if server respond with RST and we do tcp_close() in handle_error()
+         *
+         * if server respond with ACK SYN, lwip should become SYN_RCVD, send SYN ACK to server and immediately become ESTABLISHED,
+         *
+         *
+         */
+        if (/* is_bound &&  */ context->is_connected &&
+            (context->pcb->state == ESTABLISHED || context->pcb->state == SYN_SENT) /* && context->pcb->snd_queuelen < 4 */) {
+            // static uint8_t tx_data[1024] = {0};
+            // if (tx_data[0] == 0) {
+            //     memset(tx_data, '3', 1024);
+            // }
+            // struct pbuf *p = ;
+            struct pbuf *new_pbuf = pbuf_alloc(PBUF_RAW, 2000, PBUF_RAM);
+            memset(new_pbuf->payload, rand(), new_pbuf->len);
+            struct pbuf *p = context->tx_pbuf;
+            uint32_t current_pbuf_count = 0;
+            while (1) {
+                if (context->tx_pbuf == NULL) {
+                    context->tx_pbuf = new_pbuf;
+                    break;
+                }
+                current_pbuf_count++;
+                // println(">>>>>> try once");
+                if (p->next == NULL) {
+                    p->next = new_pbuf;
+                    break;
+                }
+                p = p->next;
+            }
+            println(">>>>>> current_pbuf_count %d", current_pbuf_count);
+
+
+            try_output_data(context);
+
+
+            // err_t write_result = tcp_write(context.pcb, tx_data, 1024, 0);
+            // if (write_result == ERR_OK) {
+            //     err_t output_result = tcp_output(context.pcb);
+            //     if (output_result == ERR_OK) {
+            //         println("output secceeded");
+            //         // tcp_close(pcb);
+            //     } else {
+            //         println("why tcp_output failed? %d", output_result);
+            //     }
+            // } else {
+            //     println("why tcp_write failed? %d", write_result);
+            // }
+        }
+        count++;
+    }
 }
 
 
