@@ -73,7 +73,7 @@ set(LWIP_INCLUDE_DIRS
 )
 # add_subdirectory(Drivers/lwip)
 include(Drivers/lwip/src/Filelists.cmake)
-include(Drivers/lwip/contrib/Filelists.cmake)
+# include(Drivers/lwip/contrib/Filelists.cmake)
 ##### lwip #####
 
 
@@ -134,6 +134,7 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
     # lvgl::examples
     lvgl::demos
 
+    # # lwipcontribapps
     lwipallapps
     lwipcore
 )
@@ -141,3 +142,25 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 # target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
 #      -Wl,--gc-sections
 # )
+add_custom_command(TARGET ${CMAKE_PROJECT_NAME}
+    POST_BUILD
+    COMMAND sed -i "s/D:\\//d:\\//g" "compile_commands.json"
+    # COMMAND pwsh -c pwd
+)
+## Things to be done at the very end of configure phase
+## as if they would be at bottom of CMakelists.txt
+cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL _my_hook_end_of_configure ())
+function(_my_hook_end_of_configure)
+    message("Hello end of configure!")
+    # replace_in_file("build/compile_commands.json" "D:/" "d:/")
+endfunction(_my_hook_end_of_configure)
+
+function(replace_in_file filename find_text replace_text)
+    file(READ "${filename}" contents)
+    string(REPLACE "${find_text}" "${replace_text}" new_contents "${contents}")
+    file(WRITE "${filename}" "${new_contents}")
+    message("Replaced in ${filename}")
+endfunction()
+
+
+# replace_in_file("build/compile_commands.json" "D:/" "d:/")
