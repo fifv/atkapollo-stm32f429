@@ -7,5 +7,8 @@
         "--pch-storage=memory",
         "--query-driver=D:/usr/ST/STM32CubeCLT_1.15.1/GNU-tools-for-STM32/bin/arm-none-eabi-*",
         "--query-driver=D:/usr/ST/STM32CubeCLT_1.18.0/GNU-tools-for-STM32/bin/arm-none-eabi-*",
-    ]
+    ],
+    "yaml.schemas": {
+        "https://json.schemastore.org/clangd.json": "file:///d%3A/Documents/_stm32/_STM32CubeMX/KY-21-304-try-lvgl/.clangd"
+    }
 }

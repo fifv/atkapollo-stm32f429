@@ -45,7 +45,6 @@ void MX_GPIO_Init(void)
   GPIO_InitTypeDef GPIO_InitStruct = {0};
 
   /* GPIO Ports Clock Enable */
-  __HAL_RCC_GPIOE_CLK_ENABLE();
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOI_CLK_ENABLE();
   __HAL_RCC_GPIOF_CLK_ENABLE();
@@ -53,10 +52,8 @@ void MX_GPIO_Init(void)
   __HAL_RCC_GPIOA_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOG_CLK_ENABLE();
+  __HAL_RCC_GPIOE_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
-
-  /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(AD9959_SDIO0_GPIO_Port, AD9959_SDIO0_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(SPI_FLASH_CS_GPIO_Port, SPI_FLASH_CS_Pin, GPIO_PIN_SET);
@@ -68,14 +65,7 @@ void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOA, AD9959_SCLK_Pin|AD9959_RST_Pin|AD9959_UPDATE_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, LED_GREEN_Pin|LED_RED_Pin|LCD_BACKLIGHT_Pin, GPIO_PIN_RESET);
-
-  /*Configure GPIO pin : AD9959_SDIO0_Pin */
-  GPIO_InitStruct.Pin = AD9959_SDIO0_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
-  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-  HAL_GPIO_Init(AD9959_SDIO0_GPIO_Port, &GPIO_InitStruct);
+  HAL_GPIO_WritePin(GPIOB, LED_GREEN_Pin|LED_RED_Pin|LCD_BACKLIGHT_Pin|AD9959_SDIO0_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin : SPI_FLASH_CS_Pin */
   GPIO_InitStruct.Pin = SPI_FLASH_CS_Pin;
@@ -84,12 +74,19 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
   HAL_GPIO_Init(SPI_FLASH_CS_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : AD9959_CS_Pin AD9959_SCLK_Pin AD9959_RST_Pin AD9959_UPDATE_Pin */
-  GPIO_InitStruct.Pin = AD9959_CS_Pin|AD9959_SCLK_Pin|AD9959_RST_Pin|AD9959_UPDATE_Pin;
+  /*Configure GPIO pins : AD9959_CS_Pin AD9959_SCLK_Pin AD9959_UPDATE_Pin */
+  GPIO_InitStruct.Pin = AD9959_CS_Pin|AD9959_SCLK_Pin|AD9959_UPDATE_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_PULLDOWN;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : AD9959_RST_Pin */
+  GPIO_InitStruct.Pin = AD9959_RST_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(AD9959_RST_GPIO_Port, &GPIO_InitStruct);
 
   /*Configure GPIO pins : LED_GREEN_Pin LED_RED_Pin */
   GPIO_InitStruct.Pin = LED_GREEN_Pin|LED_RED_Pin;
@@ -104,6 +101,13 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_PULLUP;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
   HAL_GPIO_Init(LCD_BACKLIGHT_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : AD9959_SDIO0_Pin */
+  GPIO_InitStruct.Pin = AD9959_SDIO0_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+  HAL_GPIO_Init(AD9959_SDIO0_GPIO_Port, &GPIO_InitStruct);
 
 }
 

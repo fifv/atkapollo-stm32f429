@@ -1,6 +1,8 @@
 #include "ad9959.h"
 #include "spi.h"
 #include <math.h>
+#include <stdbool.h>
+#include <stdio.h>
 // Forced IO definitions
 driverIO SDIO0 = {AD9959_SDIO0_GPIO_Port, AD9959_SDIO0_Pin};
 // driverIO SDIO1 = {SDIO1_GPIO_Port, SDIO1_Pin};
@@ -50,21 +52,21 @@ void AD9959_Init(void) {
     uint8_t FR1_DATA[3] = {0x03, 0x00, 0x00};
     // uint8_t FR1_DATA[3] = {0xD3, 0x00, 0x00}; // 20 frequency doubling
     // uint8_t FR1_DATA[3] = {0x00, 0x00, 0x00};
-    AD9959_WriteData(FR1_ADD, 3, FR1_DATA);
+    AD9959_WriteData(FR1_ADD, FR1_SIZE, FR1_DATA);
 
     // uint8_t CFR_DATA[3] = {0x00, 0x03, 0x00}; // default Value = 0x000302
 
     // uint8_t csr_data[] = {0xF0};
     // AD9959_WriteData(CSR_ADD, 1, csr_data); /* select all channels */
-    uint8_t CFTW0_DATA[] = {0, 0, 0, 0};
-    // AD9959_Freq2Word(400, CFTW0_DATA);
-    AD9959_Freq2Word(1000, CFTW0_DATA);
+    uint8_t CFTW0_DATA[4] = {0};
+    AD9959_Freq2Word(400, CFTW0_DATA);
+    // AD9959_Freq2Word(1000, CFTW0_DATA);
     // AD9959_Freq2Word(8000, CFTW0_DATA);
     /**
      * 400Hz的情况下PLLx20会严重影响频率准确度
      * 把Charge pump改成11 (150uA) 好像会让频率准一点
      */
-    AD9959_WriteData(CFTW0_ADD, 3, CFTW0_DATA);
+    AD9959_WriteData(CFTW0_ADD, CFTW0_SIZE, CFTW0_DATA);
     // uint8_t ACR_DATA[] = {};
     // AD9959_WriteData(ACR_ADD, 3, ACR_DATA);
     // uint8_t CPOW0_DATA[] = {};
@@ -73,36 +75,12 @@ void AD9959_Init(void) {
     /**
      * 之前用不了好像是这个的问题
      * Amp设1023会直接没反应, 00或者不设就没问题
+     * 好像实际问题是上面size给错了
      */
-    uint8_t ACR_DATA[3] = {0x00, 0x10, 0x02}; // default Value = 0x--0000 Rest = 18.91/Iout
+    // uint8_t ACR_DATA[3] = {0x00, 0x10, 0x02}; // default Value = 0x--0000 Rest = 18.91/Iout
     // AD9959_Amp2Word(1023, ACR_DATA);
-    AD9959_WriteData(ACR_ADD, 3, ACR_DATA);
+    // AD9959_WriteData(ACR_ADD, ACR_SIZE, ACR_DATA);
 
-
-
-    // AD9959_SelectChannel(0);
-    // AD9959_WriteData(CFR_ADD, 3, CFR_DATA);
-    // AD9959_SelectChannel(1);
-    // AD9959_WriteData(CFR_ADD, 3, CFR_DATA);
-    // AD9959_SelectChannel(2);
-    // AD9959_WriteData(CFR_ADD, 3, CFR_DATA);
-    // AD9959_SelectChannel(3);
-    // AD9959_WriteData(CFR_ADD, 3, CFR_DATA);
-
-    // AD9959_SetPhase(3, SinPhr[3]);
-    // AD9959_SetPhase(0, SinPhr[0]);
-    // AD9959_SetPhase(1, SinPhr[1]);
-    // AD9959_SetPhase(2, SinPhr[2]);
-
-    // AD9959_SetFrequency(0, SinFre[0]);
-    // AD9959_SetFrequency(1, SinFre[1]);
-    // AD9959_SetFrequency(2, SinFre[2]);
-    // AD9959_SetFrequency(3, SinFre[3]);
-
-    // AD9959_SetAmplitude(3, SinAmp[3]);
-    // AD9959_SetAmplitude(0, SinAmp[0]);
-    // AD9959_SetAmplitude(1, SinAmp[1]);
-    // AD9959_SetAmplitude(2, SinAmp[2]);
 
     AD9959_IoUpdate();
 }
@@ -116,7 +94,9 @@ void AD9959_Init(void) {
  */
 void AD9959_Delay(volatile uint32_t length) {
     length = length * 12;
-    while (length--) {}
+    while (length--) {
+        (void)length;
+    }
 }
 
 /**
@@ -138,11 +118,16 @@ void AD9959_InitIo(void) {
     // WRT(SDIO3, 0);
 }
 
+/**
+ * AD9959's RST is pulled-up, so we use open-drain to pull it down
+ * if RST is not connected (i.e. pulled-up), AD9959 got reset
+ */
 void AD9959_Reset(void) {
     WRT(RST, 0);
     AD9959_Delay(1);
     WRT(RST, 1);
     AD9959_Delay(30);
+    // HAL_Delay(5);
     WRT(RST, 0);
 }
 
@@ -164,6 +149,9 @@ void AD9959_IoUpdate(void) {
  *
  * This function writes data to the specified register address of the AD9959 device.
  *
+ * By default, it transfer most significant byte and bit first,
+ * e.g. 01 0C 6F, 01 is first, 6F is last, with 01[7] first and 6F[0] last
+ *
  * @param registerAddress The address of the register to write data to.
  * @param size The number of bytes to write data to.
  * @param registerData Pointer to the data to be written to the registers.
@@ -171,29 +159,38 @@ void AD9959_IoUpdate(void) {
  *               Set to 1 to update the device, or 0 to skip the update.
  */
 void AD9959_WriteData(uint8_t registerAddress, uint8_t size, uint8_t *registerData) {
+    if (false) {
+        printf("AD9959_WriteData[%d] = ", size);
+        for (int i = 0; i < size; i++) {
+            printf("0x%X ", registerData[i]);
+        }
+        printf("\n");
+    }
+
     // WRT(CS, 0);
     // HAL_SPI_Transmit(&hspi1, registerData, size, 1000);
     // WRT(CS, 1);
     // return;
 
-    uint8_t controlValue = 0;
-    uint8_t valueToWrite = 0;
-    uint8_t dataIndex = 0;
-    uint8_t i = 0;
 
-    controlValue = registerAddress;
-    // Write address
+    /**
+     * Write instruction byte (R/W[7] + register address[4:0])
+     *
+     * See <Figure 43. Single-Bit Serial Mode Write Timing—Clock Stall Low> in datasheet
+     * data writing happens on rising edge
+     */
     WRT(SCLK, 0);
     WRT(CS, 0);
-    for (i = 0; i < 8; i++) {
+    uint8_t instructionByte = registerAddress;
+    for (uint8_t i = 0; i < 8; i++) {
         WRT(SCLK, 0);
-        if (0x80 == (controlValue & 0x80)) {
+        if (0x80 == (instructionByte & 0x80)) {
             WRT(SDIO0, 1);
         } else {
             WRT(SDIO0, 0);
         }
         WRT(SCLK, 1);
-        controlValue <<= 1;
+        instructionByte <<= 1;
         // AD9959_Delay(2);
     }
 
@@ -201,9 +198,9 @@ void AD9959_WriteData(uint8_t registerAddress, uint8_t size, uint8_t *registerDa
     // Write data
     // 每个字节的数据都是从高位开始传输
     // 第一个传输的字节是最高位的字节
-    for (dataIndex = 0; dataIndex < size; dataIndex++) {
-        valueToWrite = registerData[dataIndex];
-        for (i = 0; i < 8; i++) {
+    for (uint8_t dataIndex = 0; dataIndex < size; dataIndex++) {
+        uint8_t valueToWrite = registerData[dataIndex];
+        for (uint8_t i = 0; i < 8; i++) {
             WRT(SCLK, 0);
             if (0x80 == (valueToWrite & 0x80)) {
                 WRT(SDIO0, 1);
@@ -400,67 +397,93 @@ uint8_t AD9959_GetAmp(void) {
     return data[2];
 }
 
+/**
+ * @param registerAddress only address, the write bit[7] is modifiled for you
+ */
 void AD9959_ReadData(uint8_t registerAddress, uint8_t size, uint8_t *registerData) {
-    uint8_t ControlValue = 0;
-    uint8_t readValue = 0;
-    uint8_t registerIndex = 0;
-    uint8_t i = 0;
-    ControlValue = registerAddress | 0x80;
     // Write address
+    WRT(SCLK, 1);
     WRT(CS, 0);
     WRT(SCLK, 0);
-    AD9959_Delay(0x20);
-    for (i = 0; i < 8; i++) {
+    // AD9959_Delay(0x20);
+    uint8_t instructionByte = registerAddress | 0x80;
+    for (uint8_t i = 0; i < 8; i++) {
         WRT(SCLK, 0);
-        if (0x80 == (ControlValue & 0x80)) {
+        if (0x80 == (instructionByte & 0x80)) {
             WRT(SDIO0, 1);
         } else {
             WRT(SDIO0, 0);
         }
         WRT(SCLK, 1);
-        ControlValue <<= 1;
-        AD9959_Delay(2);
+        instructionByte <<= 1;
+        // AD9959_Delay(2);
     }
 
-    WRT(SCLK, 0);
+    // HAL_Delay(100);
 
+    // WRT(SCLK, 1);
+
+    // printf("GET(SDIO0) %d\n", GET(SDIO0));
+    // WRT(SCLK, 0);
+    // printf("GET(SDIO0) %d\n", GET(SDIO0));
     // Input mode
-    GPIO_InitTypeDef GPIO_InitStruct = {0};
-    GPIO_InitStruct.Pin = SDIO0.Pin;
-    GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
-    GPIO_InitStruct.Pull = GPIO_NOPULL;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-    HAL_GPIO_Init(SDIO0.GPIOx, &GPIO_InitStruct);
+    GPIO_InitTypeDef GPIO_InitStruct_input = {0};
+    GPIO_InitStruct_input.Pin = SDIO0.Pin;
+    GPIO_InitStruct_input.Mode = GPIO_MODE_INPUT;
+    GPIO_InitStruct_input.Pull = GPIO_NOPULL;
+    GPIO_InitStruct_input.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    HAL_GPIO_Init(SDIO0.GPIOx, &GPIO_InitStruct_input);
+    // printf("GET(SDIO0) %d\n", GET(SDIO0));
 
-    AD9959_Delay(0x20);
+    /**
+     * this is different from <Figure 46. Single-Bit Serial Mode (2-Wire) Read Timing—Clock Stall High>,
+     * which keep SCLK high between INSTRUCTION CYCLE and DATA TRANSFER CYCLE
+     * but set this to low here make read works, otherwise read doesn't work properly
+     *
+     * ???? why, i moved this below HAL_GPIO_Init and it works???
+     * seems that the SCLK falling edge here will cause AD9959 write a HIGH on SDIO0
+     * if SDIO0 keep push-pull low output, AD9959 failed to pullup SDIO0 cause some error???
+     */
+    // AD9959_Delay(0x20);
+    WRT(SCLK, 0);
+    // printf("GET(SDIO0) %d\n", GET(SDIO0));
+
+    // HAL_Delay(100);
 
     // Read data
     // MSB first
-    for (registerIndex = 0; registerIndex < size; registerIndex++) {
-        readValue = 0;
-        for (i = 0; i < 8; i++) {
+    for (uint8_t registerIndex = 0; registerIndex < size; registerIndex++) {
+        uint8_t readValue = 0;
+        for (uint8_t i = 0; i < 8; i++) {
             readValue <<= 1;
+            /**
+             * TODO: seem both rising edge and falling edge read works for CFTW0?
+             * both neither works for FR1?
+             */
             WRT(SCLK, 1);
-            AD9959_Delay(1);
+            // AD9959_Delay(0x20);
             if (GET(SDIO0) == 1) {
                 readValue |= 0x01;
             } else {
                 readValue &= 0xFE;
             }
             WRT(SCLK, 0);
-            AD9959_Delay(1);
+            // AD9959_Delay(2);
         }
-        WRT(SCLK, 0);
+        // WRT(SCLK, 1); /* cause error */
+        // WRT(SCLK, 0);
         registerData[registerIndex] = readValue;
     }
-    AD9959_Delay(0x20);
+    // WRT(SCLK, 1);
+    // AD9959_Delay(0x20);
     WRT(CS, 1);
 
-    GPIO_InitStruct.Pin = SDIO0.Pin;
-    GPIO_InitStruct.Pull = GPIO_PULLDOWN;
-    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
-    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
-    HAL_GPIO_Init(SDIO0.GPIOx, &GPIO_InitStruct);
+    GPIO_InitTypeDef GPIO_InitStruct_output = {0};
+    GPIO_InitStruct_output.Pin = SDIO0.Pin;
+    GPIO_InitStruct_output.Pull = GPIO_PULLDOWN;
+    GPIO_InitStruct_output.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct_output.Speed = GPIO_SPEED_FREQ_VERY_HIGH;
+    HAL_GPIO_Init(SDIO0.GPIOx, &GPIO_InitStruct_output);
 }
 
 void AD9959_Stop(void) {

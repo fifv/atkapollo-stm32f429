@@ -57,8 +57,8 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define AD9959_SDIO0_Pin GPIO_PIN_3
-#define AD9959_SDIO0_GPIO_Port GPIOE
+#define ETH_TX_DESC_CNT 12U
+#define ETH_RX_DESC_CNT 12U
 #define SPI_FLASH_CS_Pin GPIO_PIN_6
 #define SPI_FLASH_CS_GPIO_Port GPIOF
 #define AD9959_CS_Pin GPIO_PIN_4
@@ -75,6 +75,8 @@ void Error_Handler(void);
 #define AD9959_UPDATE_GPIO_Port GPIOA
 #define LCD_BACKLIGHT_Pin GPIO_PIN_5
 #define LCD_BACKLIGHT_GPIO_Port GPIOB
+#define AD9959_SDIO0_Pin GPIO_PIN_9
+#define AD9959_SDIO0_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 

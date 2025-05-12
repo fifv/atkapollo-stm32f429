@@ -41,6 +41,8 @@
 #include "gt9271.h"
 #include "gui.h"
 #include "ad9959.h"
+#include "lwip/apps/lwiperf.h"
+// #include "apps/tcpecho_raw/tcpecho_raw.h"
 
 
 /* USER CODE END Includes */
@@ -646,7 +648,7 @@ void try_spi_flash2(void) {
     W25Q256_Read(rx_data, 0x123, 7);
     println("SPI received: %s", rx_data);
 }
-void try_ethernet_arp() {
+void try_ethernet_arp(void) {
     if (HAL_GetTick() == 3000) {
         static int done = 0;
         if (done == 0) {
@@ -741,6 +743,8 @@ int main(void) {
 
     uint32_t count = 0;
 
+    const bool ENABLE_NETWORK = false;
+
     {
         /* ALIENTEK Specific */
         // SDRAM_Init();          // SDRAM初始化
@@ -807,7 +811,6 @@ int main(void) {
 
     GT9271_Init();
 
-    AD9959_Init();
 
     /* try malloc() */
     if (false) {
@@ -830,6 +833,8 @@ int main(void) {
     //     HAL_ETH_ReadPHYRegister(&heth, 0x00, 1, &value);
     //     println("eth BSR 0x%X", (value) );
     // }
+
+    AD9959_Init();
 
     /* test AD9959 */
     if (false) {
@@ -855,13 +860,16 @@ int main(void) {
 
         HAL_Delay(100);
         uint8_t ddd[8] = {0};
-        AD9959_ReadData(CFTW0_ADD | 0x80, 4, ddd);
+        AD9959_ReadData(CFTW0_ADD, CFTW0_SIZE, ddd);
         println("AD9959_ReadData = 0x%X 0x%X 0x%X 0x%X", ddd[0], ddd[1], ddd[2], ddd[3]);
     }
 
 
-
-
+    if (ENABLE_NETWORK) {
+        init_network(&netif);
+        // tcpecho_raw_init();
+        lwiperf_start_tcp_server_default(NULL, NULL);
+    }
 
     /* USER CODE END 2 */
 
@@ -888,7 +896,10 @@ int main(void) {
         // print("return_of_lv_timer_handler: %lu\n", return_of_lv_timer_handler);
         // HAL_LTDC_Relaod(&hltdc, LTDC_RELOAD_VERTICAL_BLANKING);
 
-        handle_network(&netif);
+
+        if (ENABLE_NETWORK) {
+            handle_network(&netif);
+        }
         // MX_LWIP_Process();
 
         if (count % 20000 == 0) {
@@ -910,11 +921,54 @@ int main(void) {
             //     HAL_LTDC_Relaod(&hltdc, LTDC_RELOAD_VERTICAL_BLANKING);
             // }
         }
+        if (true && count % (2000 * 32) == 0 /* && count > 1280000 */) {
+            // try_handle_tcp_client();
+        }
 
-        // if (timer_callback_flag) {
-        //     timer_callback_flag = 0; // Reset the flag
-        //     LTDC_Clear(WHITE);
-        // }
+        if (timer_callback_flag) {
+            timer_callback_flag = 0; // Reset the flag
+            /* interval: 100ms */
+
+            // LTDC_Clear(WHITE);
+            // println("uart1_rx_length %d", uart1_rx_length);
+
+            if (true) { /* AD9959 */
+                static bool is_ad9959_running = false;
+                static uint32_t ccc = 0;
+                if (ccc % 10 == 0) {
+                    uint8_t ddd[8] = {0};
+                    AD9959_ReadData(CFTW0_ADD, CFTW0_SIZE, ddd);
+                    if (ddd[1] == 0x00 && ddd[2] == 0x00) {
+                        is_ad9959_running = false;
+                        println("[AD9959][E] crashed, re-init. CFTW0 = 0x%X 0x%X 0x%X 0x%X", ddd[0], ddd[1], ddd[2], ddd[3]);
+                        AD9959_Init();
+                    } else {
+                        if (is_ad9959_running == false) {
+                            is_ad9959_running = true;
+                            println("[AD9959][I] works");
+                        }
+                    }
+                    // println("CFTW0 = 0x%X 0x%X 0x%X 0x%X", ddd[0], ddd[1], ddd[2], ddd[3]);
+                    // AD9959_ReadData(FR1_ADD, FR1_SIZE, ddd);
+                    // println("FR1 = 0x%X 0x%X 0x%X", ddd[0], ddd[1], ddd[2]);
+                    // AD9959_ReadData(CSR_ADD, CSR_SIZE, ddd);
+                    // println("CSR = 0x%X", ddd[0]);
+
+                    // uint8_t CFTW0_DATA[4] = {0};
+                    // AD9959_Freq2Word(400, CFTW0_DATA);
+                    // AD9959_WriteData(CFTW0_ADD, CFTW0_SIZE, CFTW0_DATA);
+                    // AD9959_IoUpdate();
+                }
+                ccc++;
+            }
+        }
+        if (uart1_rx_length >= 5) {
+            uart1_rx_length = 0;
+            /* try tcp client */
+            if (ENABLE_NETWORK && true) {
+                try_handle_tcp_client();
+            }
+        }
 
         // try_draw_lcd();
 
