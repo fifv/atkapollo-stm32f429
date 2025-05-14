@@ -127,7 +127,13 @@
 
 /* MEM_SIZE: the size of the heap memory. If the application will send
 a lot of data that needs to be copied, this should be set high. */
-#define MEM_SIZE               10240
+/**
+ * when TX
+ * 1. prepare data in pbuf, with `pbuf_alloc(PBUF_RAM)`, goes here
+ * 2. tcp_write(TCP_WRITE_FLAG_COPY), copy to here
+ * so `what you send`x2 should < `MEM_SIZE`
+ */
+#define MEM_SIZE               22000
 
 /**
  * use static pool on SDRAM, laggy, so seems it's SDRAM that cause
@@ -187,7 +193,7 @@ a lot of data that needs to be copied, this should be set high. */
 
 /* ---------- Pbuf options ---------- */
 /* PBUF_POOL_SIZE: the number of buffers in the pbuf pool. */
-#define PBUF_POOL_SIZE          120
+#define PBUF_POOL_SIZE          60
 
 /* PBUF_POOL_BUFSIZE: the size of each pbuf in the pbuf pool. */
 #define PBUF_POOL_BUFSIZE       256
@@ -231,7 +237,7 @@ a lot of data that needs to be copied, this should be set high. */
 #define TCP_SNDLOWAT           (TCP_SND_BUF/2)
 
 /* TCP receive window. */
-#define TCP_WND                 (20 * 1024)
+#define TCP_WND                 (10 * 1024)
 
 /* Maximum number of retransmissions of data segments. */
 #define TCP_MAXRTX              12

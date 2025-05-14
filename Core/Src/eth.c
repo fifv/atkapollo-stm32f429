@@ -56,8 +56,76 @@ enum RxAllocStatusTypeDef {
     RX_ALLOC_OK = 0x00,
     RX_ALLOC_ERROR = 0x01,
 };
-#define ETH_RX_BUFFER_CNT 64U
+/**
+ * large memory consume: 1.5x16 KB
+ */
+#define ETH_RX_BUFFER_CNT 16U
 LWIP_MEMPOOL_DECLARE(RX_POOL, ETH_RX_BUFFER_CNT, sizeof(struct MyCustomPbuf), "Zero-copy RX PBUF pool")
+
+/**
+ * For: 反无人机559
+ */
+enum DroneFrameHeaderCommand : uint32_t {
+    DroneFrameHeaderCommand_DetectConfig = 0x11,
+    DroneFrameHeaderCommand_DetectResponse = 0x12,
+};
+struct DroneFrameHeader {
+    uint8_t header[4];
+    enum DroneFrameHeaderCommand command;
+    uint32_t site_id;
+    uint16_t year;
+    uint8_t month;
+    uint8_t day;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t second;
+    uint16_t ms;
+    uint32_t data_length;
+} __attribute__((packed));
+
+enum EquipmentType : uint8_t {
+    EquipmentType_AnWscanS = 1,
+    EquipmentType_AnWscanY,
+    EquipmentType_AnWscanSV20,
+};
+struct DroneResponseFrame {
+    enum EquipmentType equipment_type;
+    char unique_code[36];
+    uint8_t data_type;
+    double drone_longitude;
+    double drone_latitude;
+    float drone_height;
+    float drone_altitude;
+    uint16_t drone_angles;
+    uint16_t drone_yaw_angle;
+    float drone_speed;
+    float drone_frequency;
+    float drone_levels;
+    uint64_t drone_discovery_time;
+    char drone_model[32];
+    char drone_sn_code[32];
+    char drone_brands[32];
+    float drone_bandwidth;
+    double flyer_longitude;
+    double flyer_latitude;
+    uint16_t flyer_angles;
+    uint8_t reserved_byte[50];
+} __attribute__((packed)); /* avoid padding */
+
+enum DroneConfigRequestFrameEquipmentType : uint8_t {
+    DroneConfigRequestFrameEquipmentType_AnWscanS = 0,
+    DroneConfigRequestFrameEquipmentType_AnWscanY = 1,
+    DroneConfigRequestFrameEquipmentType_AnWscanDV20 = 2,
+    DroneConfigRequestFrameEquipmentType_AnWscanDV10 = 3,
+    DroneConfigRequestFrameEquipmentType_ANWscanSV20 = 4,
+};
+struct DroneConfigRequestFrame {
+    enum DroneConfigRequestFrameEquipmentType equipment_type;
+    uint8_t monitoring_model;
+    uint8_t gain;
+    bool enable;
+    uint8_t reserved[10];
+} __attribute__((packed));
 
 /* USER CODE END 0 */
 
@@ -582,27 +650,33 @@ struct TcpContext {
     bool is_connected;
 };
 
-
-static void destory_context(struct TcpContext *context) {
+/**
+ * to reset a context:
+ *      1. clean callbacks
+ *      2. close pcb (and it will be freed by lwip)
+ *      3. free tx_pbuf
+ *      4. set context->is_connected = false; so we need to redo all these when try to use tcp
+ */
+static void reset_context(struct TcpContext *context) {
     println(">>>>>> `%s()`", __func__);
 
-    context->is_connected = false;
-
-    tcp_arg(context->pcb, NULL);
-    tcp_sent(context->pcb, NULL);
-    tcp_recv(context->pcb, NULL);
-    tcp_err(context->pcb, NULL);
-    tcp_poll(context->pcb, NULL, 0);
-
-    tcp_close(context->pcb);
-
-    /**
-     * BUG NOTES: MEM BUG! set `context->pcb` to NULL then do something!!! lwip error says "double free"
-     * seems lwip still try to access `context->pcb` even after i do destory
-     */
-    // context->pcb = NULL;
-
     if (context != NULL) {
+        context->is_connected = false;
+
+        tcp_arg(context->pcb, NULL);
+        tcp_sent(context->pcb, NULL);
+        tcp_recv(context->pcb, NULL);
+        tcp_err(context->pcb, NULL);
+        tcp_poll(context->pcb, NULL, 0);
+
+        tcp_close(context->pcb);
+
+        /**
+         * BUG NOTES: MEM BUG! set `context->pcb` to NULL then do something!!! lwip error says "double free"
+         * seems lwip still try to access `context->pcb` even after i do destory
+         */
+        // context->pcb = NULL;
+
         if (context->tx_pbuf) {
             /* free the buffer chain if present */
             pbuf_free(context->tx_pbuf);
@@ -624,9 +698,10 @@ static void try_output_data(struct TcpContext *context) {
         struct pbuf *current_tx_pbuf = context->tx_pbuf;
 
         /* enqueue data for transmission */
-        prev_write_result = tcp_write(context->pcb, current_tx_pbuf->payload, current_tx_pbuf->len, 0);
+        prev_write_result = tcp_write(context->pcb, current_tx_pbuf->payload, current_tx_pbuf->len, TCP_WRITE_FLAG_COPY);
+        println(">>>>>> after tcp_write(), snd_queuelen: %d", context->pcb->snd_queuelen);
         if (prev_write_result == ERR_OK) {
-            println(">>>>>> tcp_write %d bytes successfully", context->tx_pbuf->len);
+            println(">>>>>> tcp_write %d bytes successfully, sndbuf: %d", context->tx_pbuf->len, tcp_sndbuf(context->pcb));
 
             // u16_t plen = current_tx_pbuf->len;
             /* continue with next pbuf in chain (if any) */
@@ -654,8 +729,11 @@ static void try_output_data(struct TcpContext *context) {
     }
     if (context->tx_pbuf != NULL) {
         println(
-            ">>>>>> try_output_data break left data unsent, wr_err: %d, context->tx_pbuf->len: %d, tcp_sndbuf(context->pcb): %d",
-            prev_write_result, context->tx_pbuf->len, tcp_sndbuf(context->pcb)
+            ">>>>>> `%s()` stopped, tcp_write(): %s, tx_pbuf->len: %d, tcp_sndbuf: %d", __func__,
+            prev_write_result == ERR_OK    ? "OK"
+            : prev_write_result == ERR_MEM ? "ERR_MEM"
+                                           : "<other err?>",
+            context->tx_pbuf->len, tcp_sndbuf(context->pcb)
         );
     }
 }
@@ -669,15 +747,37 @@ static err_t handle_tcp_connected(void *arg, struct tcp_pcb *tpcb, err_t err) {
 }
 
 static err_t handle_sent(void *arg, struct tcp_pcb *tpcb, u16_t len) {
-    println(">>>>>> `%s()` len: %d", __func__, len);
-    return ERR_OK;
+    if (false) {
+        /* output speed test */
+        static u8_t data[1460] = {0};
+        if (data[0] == 0x00) {
+            memset(data, 0x55, sizeof(data));
+        }
+        while (1) {
+            err_t err = tcp_write(tpcb, data, sizeof(data), TCP_WRITE_FLAG_COPY);
+            if (err == ERR_OK) {
+                // println("sent: %d", sizeof(data));
+                // state->bytes_sent += sizeof(data);
+            } else if (err == ERR_MEM) {
+                // println("Wait for more space (tcp_sent will be called again) %d", tpcb->snd_queuelen);
+                break; // Wait for more space (tcp_sent will be called again)
+            } else {
+                println("???");
+                return err;
+            }
+        }
+        tcp_output(tpcb);
+        return ERR_OK;
+    }
 
     struct TcpContext *context = (struct TcpContext *)arg;
-    context->retries = 0;
+    println(">>>>>> `%s()` len: %d", __func__, len);
 
+    context->retries = 0;
     if (context->tx_pbuf != NULL) {
         /* still got pbufs to send */
         tcp_sent(tpcb, handle_sent);
+        try_output_data(context);
         //   tcpecho_raw_send(tpcb, context);
     } else {
         /* no more pbufs to send */
@@ -685,12 +785,13 @@ static err_t handle_sent(void *arg, struct tcp_pcb *tpcb, u16_t len) {
             // tcpecho_raw_close(tpcb, context);
         }
     }
+
+
+
     return ERR_OK;
 }
 
 static err_t handle_poll(void *arg, struct tcp_pcb *tpcb) {
-    println(">>>>>> `%s()`", __func__);
-
     struct TcpContext *context = (struct TcpContext *)arg;
 
     err_t ret_err;
@@ -699,29 +800,20 @@ static err_t handle_poll(void *arg, struct tcp_pcb *tpcb) {
             /* there is a remaining pbuf (chain)  */
             try_output_data(context);
             // tcpecho_raw_send(tpcb, context);
+            println(">>>>>> `%s()` OUTPUT", __func__);
         } else {
             /* no remaining pbuf (chain)  */
             /* close tcp connection after sent */
             // context->status = TCP_CLOSING;
             if (context->status == TCP_CLOSING) {
                 // some_close(tpcb, context);
+                println(">>>>>> `%s()` CLOSING", __func__);
+
                 /**
                  * BUG NOTES: we should delete callback while closing, or lwip may still call poll
                  * and free again
                  */
-                destory_context(context);
-
-                // tcp_close(context->pcb);
-                // context->pcb = NULL;
-                // context->is_connected = false;
-
-                // if (context != NULL) {
-                //     if (context->tx_pbuf) {
-                //         /* free the buffer chain if present */
-                //         pbuf_free(context->tx_pbuf);
-                //     }
-                //     mem_free(context);
-                // }
+                reset_context(context);
             }
         }
         ret_err = ERR_OK;
@@ -729,6 +821,7 @@ static err_t handle_poll(void *arg, struct tcp_pcb *tpcb) {
         /* nothing to be done */
         tcp_abort(tpcb);
         ret_err = ERR_ABRT;
+        println(">>>>>> `%s()` ABORT because context == NULL", __func__);
     }
     return ret_err;
 }
@@ -737,25 +830,48 @@ static err_t handle_poll(void *arg, struct tcp_pcb *tpcb) {
  * this is still required on client mode, to receive FIN and close the connection
  */
 static err_t handle_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *pbuf, err_t err) {
-    println(">>>>>> `%s()` pbuf: %p", __func__, pbuf);
+    println(">>>>>> `%s()` pbuf: %p[%d] %s", __func__, pbuf, pbuf ? pbuf->tot_len : -1, pbuf ? "" : "FIN");
     struct TcpContext *context = (struct TcpContext *)arg;
 
     /**
      * copied from default handler tcp_recv_null()
      */
     if (pbuf != NULL) {
+
+        if (false) {
+            /* print what received */
+            for (int i = 0; i < pbuf->tot_len; i++) {
+                printf("%c", pbuf_get_at(pbuf, i));
+            }
+            printf("\n");
+        }
+
+        if (false) {
+            /* 反无人机559 */
+            /* FIXME: big endian or little endian? */
+            if (pbuf_get_at(pbuf, 0) == 0xAA && /*  */
+                pbuf_get_at(pbuf, 1) == 0xBB && /*  */
+                pbuf_get_at(pbuf, 2) == 0xCC && /*  */
+                pbuf_get_at(pbuf, 3) == 0xDD) {
+                struct DroneFrameHeader header;
+                pbuf_copy_partial(pbuf, &header, sizeof(struct DroneFrameHeader), 0);
+                if (header.command == DroneFrameHeaderCommand_DetectResponse) {
+                    struct DroneResponseFrame response;
+                    pbuf_copy_partial(pbuf, &response, sizeof(struct DroneResponseFrame), sizeof(struct DroneFrameHeader));
+
+                    /* TODO: do something according to the response data */
+                }
+            }
+        }
+
         tcp_recved(context->pcb, pbuf->tot_len);
         pbuf_free(pbuf);
     } else if (pbuf == NULL && err == ERR_OK) {
         /**
-         * remote host closed connection
+         * remote host closed connection (FIN)
          * seems we must close here
          */
         context->status = TCP_CLOSING;
-        // context->is_connected = false;
-        // err_t close_result = tcp_close(context->pcb);
-        // context->pcb = NULL;
-        // return close_result;
     }
     return ERR_OK;
 
@@ -812,7 +928,7 @@ static err_t handle_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *pbuf, err
 
 static void handle_err(void *arg, err_t err) {
     struct TcpContext *context = (struct TcpContext *)arg;
-    println(">>>>>> `%s()` : %d state: %d", __func__, err, context->pcb->state);
+    println(">>>>>> `%s()` : %d %s state: %d ", __func__, err, err == ERR_RST ? "RST" : "", context->pcb->state);
 
     /**
      * seems ALIENTEK and tcpecho_raw don't do tcp_close pcb here, only free there custom structure
@@ -820,23 +936,11 @@ static void handle_err(void *arg, err_t err) {
 
 
     if (err == ERR_RST) {
-        destory_context(context);
+        reset_context(context);
         /**
          * close or not seems both work
          * if a pcb is RST'd, seems we can't use that again, lwip will auto deallocate it
          */
-        // context->is_connected = false;
-        // err_t close_result = tcp_close(context->pcb);
-        // // println(">>>>>> tcp_close: %d", close_result);
-        // context->pcb = NULL;
-
-        // if (context != NULL) {
-        //     if (context->tx_pbuf) {
-        //         /* free the buffer chain if present */
-        //         pbuf_free(context->tx_pbuf);
-        //     }
-        //     mem_free(context);
-        // }
     }
     return;
 
@@ -878,22 +982,23 @@ static void handle_err(void *arg, err_t err) {
  *              - it's normal that latter one is triggered
  *                  - if not checked, tcp_write() will return ERR_MEM, but won't cause stuck
  *                    as soon as queuelen is healthy
- * 
+ *
  * design:
  * we use a static context, which live across all app's life
  * so don't free it
  * if server send FIN or RST, we use destory_context() in poll to:
- *      1. close tcp
+ *      1. close tcp (which invalidate context->pcb)
  *      2. free pbuf
  *      3. clean callback
  *      4. context->is_connected = false (important)
  * if we found `context->is_connected == false` in try_handle_tcp_client()
  * we assign the context->pcb to NULL so that following logic try to create a new pcb
- * 
+ *
  * Goal (plan B):
  *
  *
  */
+static struct TcpContext *context = NULL;
 void try_handle_tcp_client(void) {
 
     static uint32_t count = 0;
@@ -922,24 +1027,25 @@ void try_handle_tcp_client(void) {
      *      so I have to create a new pcb with tcp_new() and tcp_bind() with a different port (use 0 to automatically choose)
      *
      */
-    static struct TcpContext *context = NULL;
     // struct TcpContext *context = NULL;
     // struct TcpContext *context = mem_malloc(sizeof(struct TcpContext));
-    if (context == NULL/*  || !context->is_connected */) {
+    /* Initialize context */
+    if (context == NULL) {
         context = mem_malloc(sizeof(struct TcpContext));
+        if (context == NULL) {
+            println("why mem_malloc(context) failed???");
+            exit(-1);
+        }
         context->is_connected = false;
     }
+    // *(int*)0 = 0;/* simple segfault */
+    /* Initialize context, part 2, also clean pcb if lost connection */
     if (context->is_connected == false) {
-        context->pcb = NULL;
         context->retries = 0;
         context->tx_pbuf = NULL;
         context->status = TCP_NONE;
-    }
 
-
-    if (context->pcb == NULL) {
         context->pcb = tcp_new();
-
         if (context->pcb != NULL) {
             /**
              * bind is optional in client
@@ -955,24 +1061,9 @@ void try_handle_tcp_client(void) {
             //     println("why bind failed? %d", bind_result);
             //     /* TODO: error handle if bind failed */
             // }
-        } else {
-            println("why tcp_new failed?");
-
-            destory_context(context);
-
-            // tcp_close(context->pcb);
-            // mem_free(context);
-            return;
-        }
-    }
-    if (context->pcb != NULL) {
-
-        ip4_addr_t ipaddr;
-        IP4_ADDR(&ipaddr, 192, 168, 1, 123);
 
 
 
-        if (/* is_bound &&  */ !context->is_connected) {
             // struct TcpContext *context = (struct TcpContext *)mem_malloc(sizeof(struct TcpContext));
             tcp_arg(context->pcb, context);
             tcp_recv(context->pcb, handle_recv);
@@ -983,6 +1074,8 @@ void try_handle_tcp_client(void) {
             /**
              * BUG NOTES: check your cable connected!
              */
+            ip4_addr_t ipaddr;
+            IP4_ADDR(&ipaddr, 192, 168, 1, 123);
             err_t connect_result = tcp_connect(context->pcb, &ipaddr, 8088, handle_tcp_connected);
 
 
@@ -991,74 +1084,136 @@ void try_handle_tcp_client(void) {
                 context->is_connected = true;
                 // tcp_sent(pcb, handle_sent);
             } else {
-                println("why tcp_connect failed? %d", connect_result);
+                println("tcp_connect failed %d", connect_result);
                 /**
                  * BUG NOTES: may failed with ip routing error (ERR_RTE), don't forget to free
                  */
 
-                destory_context(context);
-                return;
+                reset_context(context);
+                // return;
                 // tcp_close(pcb);
             }
-        }
+        } else {
+            println("why tcp_new failed with NULL");
 
+            reset_context(context);
+
+            // tcp_close(context->pcb);
+            // mem_free(context);
+            // return;
+        }
+    }
+
+    /* here guaranteed `pcb != NULL` */
+
+
+
+
+    /**
+     * after first tcp_connect, state is SYN_SENT
+     * followed by two states:
+     *      - ESTABLISHED if server respond with ACK SYN
+     *      - CLOSED if server respond with RST and we do tcp_close() in handle_error()
+     *
+     * if server respond with ACK SYN, lwip should become SYN_RCVD, send SYN ACK to server and immediately become ESTABLISHED,
+     *
+     *
+     */
+    /**
+     * send something if tcp connected successfully
+     */
+    if (context->is_connected &&
+        (context->pcb->state == ESTABLISHED || context->pcb->state == SYN_SENT) /* && context->pcb->snd_queuelen < 4 */) {
         println(">>>>>> pcb state: %d, before tcp_write, pcb->snd_queuelen: %d", context->pcb->state, context->pcb->snd_queuelen);
 
+        // static uint8_t tx_data[1024] = {0};
+        // if (tx_data[0] == 0) {
+        //     memset(tx_data, '3', 1024);
+        // }
+        // struct pbuf *p = ;
         /**
-         * after first tcp_connect, state is SYN_SENT
-         * followed by two states:
-         *      - ESTABLISHED if server respond with ACK SYN
-         *      - CLOSED if server respond with RST and we do tcp_close() in handle_error()
-         *
-         * if server respond with ACK SYN, lwip should become SYN_RCVD, send SYN ACK to server and immediately become ESTABLISHED,
-         *
-         *
+         * construct new pbuf which contains data to send
          */
-        if (/* is_bound &&  */ context->is_connected &&
-            (context->pcb->state == ESTABLISHED || context->pcb->state == SYN_SENT) /* && context->pcb->snd_queuelen < 4 */) {
-            // static uint8_t tx_data[1024] = {0};
-            // if (tx_data[0] == 0) {
-            //     memset(tx_data, '3', 1024);
-            // }
-            // struct pbuf *p = ;
-            struct pbuf *new_pbuf = pbuf_alloc(PBUF_RAW, 2000, PBUF_RAM);
-            memset(new_pbuf->payload, rand(), new_pbuf->len);
-            struct pbuf *p = context->tx_pbuf;
-            uint32_t current_pbuf_count = 0;
-            while (1) {
-                if (context->tx_pbuf == NULL) {
-                    context->tx_pbuf = new_pbuf;
+        struct pbuf *new_pbuf = pbuf_alloc(PBUF_TRANSPORT, 1000, PBUF_RAM);
+        memset(new_pbuf->payload, /* rand() */ 0x55, new_pbuf->len);
+        if (true) {
+            /**
+             * stress test, cat as much as possible many pbuf to new_pbuf
+             *
+             * if memory is full, pbuf_alloc() will return NULL,
+             */
+            // struct pbuf *p = new_pbuf;
+            for (int i = 0; i < 99999; i++) {
+                if (new_pbuf->tot_len + 1000 > 7000) {
+                    println(">>>>>>>>>>>>>>>>>>>>>>>>>> tot_len too long! prev pbuf len: %d", new_pbuf->tot_len);
                     break;
                 }
-                current_pbuf_count++;
-                // println(">>>>>> try once");
-                if (p->next == NULL) {
-                    p->next = new_pbuf;
+                /**
+                 * PBUF_POOL cause allocate in PBUF_POOL (PBUF_POOL_BUFSIZE)
+                 * PBUF_RAM  cause allocate in heap      (MEM_SIZE)
+                 *
+                 * the doc discouraged using of PBUF_POOL for TX
+                 */
+                struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, 1000, PBUF_RAM);
+                if (p == NULL) {
+                    println(">>>>>>>>>>>>>>>>>>>>>>>>>> pbuf_alloc failed! prev pbuf len: %d", new_pbuf->tot_len);
                     break;
                 }
-                p = p->next;
+                memset(p->payload, /* rand() */ 0x55, p->len);
+                pbuf_cat(new_pbuf, p);
             }
-            println(">>>>>> current_pbuf_count %d", current_pbuf_count);
-
-
-            try_output_data(context);
-
-
-            // err_t write_result = tcp_write(context.pcb, tx_data, 1024, 0);
-            // if (write_result == ERR_OK) {
-            //     err_t output_result = tcp_output(context.pcb);
-            //     if (output_result == ERR_OK) {
-            //         println("output secceeded");
-            //         // tcp_close(pcb);
-            //     } else {
-            //         println("why tcp_output failed? %d", output_result);
-            //     }
-            // } else {
-            //     println("why tcp_write failed? %d", write_result);
-            // }
         }
-        count++;
+        // struct pbuf *p = context->tx_pbuf;
+        // uint32_t current_pbuf_count = 0;
+        // while (1) {
+        //     if (context->tx_pbuf == NULL) {
+        //         context->tx_pbuf = new_pbuf;
+        //         break;
+        //     }
+        //     current_pbuf_count++;
+        //     // println(">>>>>> try once");
+        //     if (p->next == NULL) {
+        //         p->next = new_pbuf;
+        //         break;
+        //     }
+        //     p = p->next;
+        // }
+        /**
+         * concat new pbuf to current chain
+         */
+        if (context->tx_pbuf == NULL) {
+            context->tx_pbuf = new_pbuf;
+        } else {
+            pbuf_cat(context->tx_pbuf, new_pbuf);
+        }
+
+        // {
+        //     uint32_t current_pbuf_count = 0;
+        //     for (struct pbuf *p = context->tx_pbuf; p != NULL; p = p->next) {
+        //         current_pbuf_count++;
+        //     }
+        //     println(">>>>>> current_pbuf_count: %d snd_queuelen: %d", current_pbuf_count, context->pcb->snd_queuelen);
+        // }
+        println(">>>>>> current_pbuf_count: %d snd_queuelen: %d", pbuf_clen(context->tx_pbuf), context->pcb->snd_queuelen);
+
+
+        try_output_data(context);
+
+
+        // err_t write_result = tcp_write(context.pcb, tx_data, 1024, 0);
+        // if (write_result == ERR_OK) {
+        //     err_t output_result = tcp_output(context.pcb);
+        //     if (output_result == ERR_OK) {
+        //         println("output secceeded");
+        //         // tcp_close(pcb);
+        //     } else {
+        //         println("why tcp_output failed? %d", output_result);
+        //     }
+        // } else {
+        //     println("why tcp_write failed? %d", write_result);
+        // }
     }
+    count++;
 }
 
 

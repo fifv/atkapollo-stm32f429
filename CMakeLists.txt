@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.31)
 #
 
 # Setup compiler settings
-set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD 23)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
@@ -138,6 +138,10 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
     lwipallapps
     lwipcore
 )
+
+# target_compile_features(${CMAKE_PROJECT_NAME} PUBLIC
+#     c_std_23
+# )
 
 # target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
 #      -Wl,--gc-sections
