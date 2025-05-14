@@ -28,10 +28,12 @@ ETH_TxPacketConfig TxConfig;
 
 /* USER CODE BEGIN 0 */
 
+#include <math.h>
+#include <stdbool.h>
+
 #include "i2c.h"
 #include "usart.h"
 
-#include <stdbool.h>
 #include <lwip/init.h>
 #include <lwip/netif.h>
 #include <lwip/dhcp.h>
@@ -644,6 +646,9 @@ enum TcpStatus {
 };
 struct TcpContext {
     struct pbuf *tx_pbuf;
+    uint32_t tx_written_length;
+    uint32_t tx_acked_length;
+    uint32_t tx_memerr_count;
     uint32_t retries;
     enum TcpStatus status;
     struct tcp_pcb *pcb;
@@ -694,14 +699,51 @@ static void try_output_data(struct TcpContext *context) {
      * loop the chain via `current_tx_pbuf`
      */
     err_t prev_write_result = ERR_OK;
-    while ((prev_write_result == ERR_OK) && (context->tx_pbuf != NULL) && (context->tx_pbuf->len <= tcp_sndbuf(context->pcb))) {
+    while ((prev_write_result == ERR_OK) &&
+           (context->tx_pbuf != NULL) /* && (context->tx_pbuf->len <= tcp_sndbuf(context->pcb)) */) {
         struct pbuf *current_tx_pbuf = context->tx_pbuf;
 
+        const uint32_t writeable_length = tcp_sndbuf(context->pcb) /* / powl(2, context->tx_memerr_count) */;
+        for (uint32_t i = 0; i < context->tx_memerr_count; i++) {
+            /* just want / 2^x , but math.h increase 7KB... */
+            *((uint32_t *)&writeable_length) /= 2;
+        }
+        if (context->tx_pbuf->len - context->tx_written_length > writeable_length) {
+            prev_write_result = tcp_write(
+                context->pcb, (uint8_t *)current_tx_pbuf->payload + context->tx_written_length, writeable_length,
+                TCP_WRITE_FLAG_COPY
+            );
+            if (prev_write_result == ERR_OK) {
+                println(">>>>>> tcp_write! %d bytes successfully, sndbuf: %d", writeable_length, tcp_sndbuf(context->pcb));
+                context->tx_written_length += writeable_length;
+                context->tx_memerr_count = 0;
+                break;
+            } else if (prev_write_result == ERR_MEM) {
+                /* we are low on memory, try later / harder, defer to poll */
+                context->tx_memerr_count++;
+                println("tx_memerr_count %d", context->tx_memerr_count);
+                break;
+            } else {
+                /* other problem ?? */
+                println("???????");
+                break;
+            }
+        } else {
+        }
+
+        println("context->tx_written_length %d", context->tx_written_length);
+
         /* enqueue data for transmission */
-        prev_write_result = tcp_write(context->pcb, current_tx_pbuf->payload, current_tx_pbuf->len, TCP_WRITE_FLAG_COPY);
+        prev_write_result = tcp_write(
+            context->pcb, (uint8_t *)current_tx_pbuf->payload + context->tx_written_length,
+            current_tx_pbuf->len - context->tx_written_length, TCP_WRITE_FLAG_COPY
+        );
         println(">>>>>> after tcp_write(), snd_queuelen: %d", context->pcb->snd_queuelen);
         if (prev_write_result == ERR_OK) {
-            println(">>>>>> tcp_write %d bytes successfully, sndbuf: %d", context->tx_pbuf->len, tcp_sndbuf(context->pcb));
+            println(
+                ">>>>>> tcp_write %d bytes successfully, sndbuf: %d", current_tx_pbuf->len - context->tx_written_length,
+                tcp_sndbuf(context->pcb)
+            );
 
             // u16_t plen = current_tx_pbuf->len;
             /* continue with next pbuf in chain (if any) */
@@ -712,11 +754,13 @@ static void try_output_data(struct TcpContext *context) {
             }
             /* chop first pbuf from chain */
             pbuf_free(current_tx_pbuf);
+
+            context->tx_written_length = 0;
             /* we can read more data now */
-            // tcp_recved(context->pcb, plen);
         } else if (prev_write_result == ERR_MEM) {
             /* we are low on memory, try later / harder, defer to poll */
-            context->tx_pbuf = current_tx_pbuf;
+            // context->tx_pbuf = current_tx_pbuf;
+            context->tx_memerr_count++;
         } else {
             /* other problem ?? */
         }
@@ -724,7 +768,7 @@ static void try_output_data(struct TcpContext *context) {
     /**
      * theoretically
      */
-    if (prev_write_result == ERR_OK && context->pcb->state == ESTABLISHED) {
+    if (prev_write_result == ERR_OK && (context->pcb->state == ESTABLISHED /* || context->pcb->state == SYN_SENT */)) {
         tcp_output(context->pcb);
     }
     if (context->tx_pbuf != NULL) {
@@ -1042,6 +1086,8 @@ void try_handle_tcp_client(void) {
     /* Initialize context, part 2, also clean pcb if lost connection */
     if (context->is_connected == false) {
         context->retries = 0;
+        context->tx_written_length = 0;
+        context->tx_acked_length = 0;
         context->tx_pbuf = NULL;
         context->status = TCP_NONE;
 
@@ -1134,9 +1180,10 @@ void try_handle_tcp_client(void) {
         /**
          * construct new pbuf which contains data to send
          */
-        struct pbuf *new_pbuf = pbuf_alloc(PBUF_TRANSPORT, 1000, PBUF_RAM);
+        struct pbuf *new_pbuf = pbuf_alloc(PBUF_TRANSPORT, 18000, PBUF_RAM);
+        // new_pbuf->next = NULL;
         memset(new_pbuf->payload, /* rand() */ 0x55, new_pbuf->len);
-        if (true) {
+        if (false) {
             /**
              * stress test, cat as much as possible many pbuf to new_pbuf
              *
