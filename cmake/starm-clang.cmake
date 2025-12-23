@@ -25,9 +25,9 @@ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 #  "STARM_HYBRID"   : Hybrid configuration using starm-clang Assemler and Compiler and GNU Linker
 #  "STARM_NEWLIB"   : starm-clang toolchain with NEWLIB C library
 #  "STARM_PICOLIBC" : starm-clang toolchain with PICOLIBC C library
-set(STARM_TOOLCHAIN_CONFIG "STARM_PICOLIBC")
+# set(STARM_TOOLCHAIN_CONFIG "STARM_PICOLIBC")
 ### Fifv: seems works, but the segmentations are incorrect
-# set(STARM_TOOLCHAIN_CONFIG "STARM_NEWLIB")
+set(STARM_TOOLCHAIN_CONFIG "STARM_NEWLIB")
 # set(STARM_TOOLCHAIN_CONFIG "STARM_HYBRID")
 
 if(STARM_TOOLCHAIN_CONFIG STREQUAL "STARM_HYBRID")

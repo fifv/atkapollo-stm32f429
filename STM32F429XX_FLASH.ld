@@ -58,6 +58,7 @@ MEMORY
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 192K
 CCMRAM (xrw)      : ORIGIN = 0x10000000, LENGTH = 64K
 FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 1024K
+SDRAM (xrw)      : ORIGIN = 0xC0000000, LENGTH = 32M
 }
 
 /* Highest address of the user mode stack */
@@ -192,6 +193,38 @@ SECTIONS
     PROVIDE(__data_end = .);
     PROVIDE(__tdata_end = .);
   } >RAM AT> FLASH
+
+
+    .sdram_data : 
+    {
+        . = ALIGN(4);
+        __sdram_start__ = .;
+        *(.sdram_data)   
+    } >SDRAM AT> FLASH
+
+    /* SDRAM section for uninitialized data - (NOLOAD) */
+    .sdram_bss (NOLOAD) : 
+    {
+        . = ALIGN(4);
+        __sdram_bss_start__ = .;
+        *(.sdram_bss)   /* Uninitialized data */
+    } >SDRAM
+
+    .my_lvgl_memory (NOLOAD) : {
+        . = ALIGN(4);
+        PROVIDE(__lvgl_mem_start = .);
+        *(.my_lvgl_memory)
+        . = . + 0x100000; /* 1MB block */
+        PROVIDE(__lvgl_mem_end = .);
+    } >SDRAM
+
+    .sdram_heap (NOLOAD) : {
+        __sdram_heap_start__ = .;
+        . = . + 0x800000; /* heap in SDRAM */
+        __sdram_heap_end__ = .;
+    } >SDRAM
+
+
 
   PROVIDE( __tdata_start = ADDR(.tdata) );
   PROVIDE( __tdata_size = __tdata_end - __tdata_start );
